@@ -63,7 +63,7 @@ fn default_folder() -> PathBuf {
         .join("QUANT")
 }
 
-#[derive(Serialize, Deserialize, Clone, PartialEq)]
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 #[serde(default)]
 struct Prefs {
     en: bool,
@@ -758,6 +758,13 @@ impl LinuxApp {
         }
     }
 
+    fn set_language(&mut self, en: bool) {
+        if self.p.en != en {
+            self.p.en = en;
+            self.reload_catalog();
+        }
+    }
+
     fn reload_catalog(&mut self) {
         self.items = catalog(self.p.en);
         self.deps = engine::dependencies();
@@ -924,8 +931,7 @@ impl LinuxApp {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let label = if self.p.en { "Čeština" } else { "English" };
                         if ui.button(label).clicked() {
-                            self.p.en = !self.p.en;
-                            self.reload_catalog();
+                            self.set_language(!self.p.en);
                         }
                     });
                 });
@@ -2381,17 +2387,11 @@ impl LinuxApp {
         ui.add_space(6.);
         ui.label(RichText::new(tr(en, "Jazyk", "Language")).strong());
         ui.horizontal(|ui| {
-            let mut changed = false;
-            if ui.selectable_label(!self.p.en, "Čeština").clicked() && !self.p.en {
-                self.p.en = false;
-                changed = true;
-            }
-            if ui.selectable_label(self.p.en, "English").clicked() && self.p.en {
-                self.p.en = true;
-                changed = true;
-            }
-            if changed {
-                self.reload_catalog();
+            let mut chosen = self.p.en;
+            let switched = ui.selectable_value(&mut chosen, false, "Čeština").changed()
+                | ui.selectable_value(&mut chosen, true, "English").changed();
+            if switched && chosen != self.p.en {
+                self.set_language(chosen);
             }
         });
         ui.add_space(12.);
@@ -2806,6 +2806,9 @@ impl LinuxApp {
                 Page::Library => self.library_ui(ui),
                 Page::Settings => self.settings_ui(ui),
             });
+    }
+
+    fn persist(&mut self) {
         if self.p != self.last {
             if let Err(e) = save_prefs(&self.p) {
                 self.notice = e;
@@ -2819,6 +2822,7 @@ impl LinuxApp {
 impl eframe::App for LinuxApp {
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         self.paint(ctx);
+        self.persist();
     }
 }
 
@@ -3111,6 +3115,73 @@ mod tests {
         let scroll = ctx.style().spacing.scroll;
         assert!(scroll.floating_allocated_width >= scroll.bar_width);
         assert!(scroll.floating_allocated_width >= 10.0);
+    }
+
+    fn click_label(ctx: &Context, app: &mut LinuxApp, text: &str, min_x: f32) {
+        let screen = egui::Rect::from_min_size(pos2(0., 0.), vec2(1040., 720.));
+        let raw = |events: Vec<egui::Event>| egui::RawInput {
+            screen_rect: Some(screen),
+            events,
+            ..Default::default()
+        };
+        let out = ctx.run(raw(vec![]), |ctx| app.paint(ctx));
+        let target = out
+            .shapes
+            .iter()
+            .find_map(|clipped| {
+                if let egui::epaint::Shape::Text(t) = &clipped.shape
+                    && t.galley.text() == text
+                {
+                    let r = t.visual_bounding_rect();
+                    (r.center().x >= min_x).then_some(r.center())
+                } else {
+                    None
+                }
+            })
+            .unwrap_or_else(|| panic!("label {text:?} not found"));
+        ctx.run(raw(vec![egui::Event::PointerMoved(target)]), |ctx| {
+            app.paint(ctx)
+        });
+        ctx.run(
+            raw(vec![egui::Event::PointerButton {
+                pos: target,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: Default::default(),
+            }]),
+            |ctx| app.paint(ctx),
+        );
+        ctx.run(
+            raw(vec![egui::Event::PointerButton {
+                pos: target,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: Default::default(),
+            }]),
+            |ctx| app.paint(ctx),
+        );
+    }
+
+    #[test]
+    fn settings_language_switches() {
+        let ctx = Context::default();
+        let mut app = LinuxApp::create(&ctx);
+        let dir = tempfile::tempdir().unwrap();
+        app.p = Prefs {
+            en: false,
+            folder: dir.path().join("QUANT"),
+            ..Default::default()
+        };
+        app.last = app.p.clone();
+        app.reload_catalog();
+        app.page = Page::Settings;
+        click_label(&ctx, &mut app, "English", 360.);
+        assert!(app.p.en, "Settings must switch to English");
+        assert_eq!(app.items[0].title, catalog(true)[0].title);
+        click_label(&ctx, &mut app, "Čeština", 360.);
+        assert!(!app.p.en, "Settings must switch back to Czech");
+        assert_eq!(app.items[0].title, catalog(false)[0].title);
+        assert_eq!(app.p, app.last, "test must not persist preferences");
     }
 
     #[test]
