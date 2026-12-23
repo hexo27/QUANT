@@ -99,8 +99,10 @@ them to the freedesktop trash.
 ### Notes on the Linux implementations
 
 - **Phone transfer** runs the same LAN HTTP server and QR page (`ui/phone.html`)
-  as Windows, with local IP detection through `if-addrs`, upload/download,
-  notes and expiry.
+  as Windows on a fixed TCP port **27843**, with local IP detection through
+  `if-addrs`, upload/download, notes and expiry. **TCP port 27843 must be open
+  in the host firewall** (for example `sudo ufw allow 27843/tcp`); if another
+  process already occupies the port, sharing cannot start.
 - **File link** uploads to the same Node relay as Windows (`ui/send.cjs`) and
   needs `node` on `PATH` or in `tools/`.
 - **Record Voice** captures through ALSA/`cpal` with the same DSP chain as
@@ -160,8 +162,9 @@ They are planned as separate Linux back-ends:
 - Microphone capture uses ALSA via `cpal`; audio devices are listed from the
   ALSA/PipeWire/PulseAudio plugins and the selected device id is stored in
   preferences.
-- Phone transfer and File link open their own windows; File link invokes
-  `node` from `tools/` or `PATH`.
+- Phone transfer and File link open their own windows; Phone transfer listens
+  on fixed TCP port `27843` (open it in the firewall), File link invokes `node`
+  from `tools/` or `PATH`.
 
 ## Source layout changes
 

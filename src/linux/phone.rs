@@ -18,6 +18,10 @@ use std::{
 };
 
 const TTL: Duration = Duration::from_secs(900);
+/// Fixed TCP port for the LAN sharing server. Kept below the Linux ephemeral
+/// range (32768-60999) and unassigned in the IANA registry so it does not
+/// collide with outgoing connections or registered services.
+pub const PORT: u16 = 27843;
 const LIMIT: u64 = 2 * 1024 * 1024 * 1024;
 const PAGE: &str = include_str!("../../ui/phone.html");
 
@@ -192,11 +196,37 @@ impl Share {
         Self { state, url, qr }
     }
     fn start(ip: Ipv4Addr, folder: PathBuf, files: Vec<PathBuf>) -> io::Result<Self> {
+        Self::start_on(ip, PORT, folder, files)
+    }
+    fn start_on(ip: Ipv4Addr, port: u16, folder: PathBuf, files: Vec<PathBuf>) -> io::Result<Self> {
         if !ip.is_private() && !ip.is_loopback() {
             return Err(io::ErrorKind::AddrNotAvailable.into());
         }
         fs::create_dir_all(&folder)?;
-        let socket = TcpListener::bind((ip, 0))?;
+        // A previous share on the fixed port may still be shutting down.
+        let mut last = None;
+        let mut socket = None;
+        for attempt in 0..20 {
+            match TcpListener::bind((ip, port)) {
+                Ok(s) => {
+                    socket = Some(s);
+                    break;
+                }
+                Err(e) if e.kind() == io::ErrorKind::AddrInUse && attempt < 19 => {
+                    last = Some(e);
+                    thread::sleep(Duration::from_millis(25));
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        let socket = match socket {
+            Some(s) => s,
+            None => {
+                return Err(last.unwrap_or_else(|| {
+                    io::Error::new(io::ErrorKind::AddrInUse, "Port is already in use")
+                }));
+            }
+        };
         socket.set_nonblocking(true)?;
         let share = Self::prepare(socket.local_addr()?.to_string(), folder, files);
         let s = share.state.clone();
@@ -832,14 +862,12 @@ impl Panel {
                 }
             }
         }
-        ui.label(
-            RichText::new(t(
-                "Telefon i PC připoj ke stejné důvěryhodné síti. Přenos je nešifrovaný. Kdo má odkaz, může posílat soubory a stahovat výběr.",
-                "Use the same trusted network. Transfers are unencrypted. Anyone with the link can upload and download selected files.",
-            ))
-            .size(12.)
-            .color(MUTED),
-        );
+        let hint = t(
+            "Telefon i PC připoj ke stejné důvěryhodné síti. Přenos je nešifrovaný. Kdo má odkaz, může posílat soubory a stahovat výběr. Port {port} musí být povolený v bráně firewall.",
+            "Use the same trusted network. Transfers are unencrypted. Anyone with the link can upload and download selected files. Port {port} must be open in your firewall.",
+        )
+        .replace("{port}", &PORT.to_string());
+        ui.label(RichText::new(hint).size(12.).color(MUTED));
         ui.add_space(4.);
         self.list_ui(ui, en);
         if folder.is_dir()
@@ -870,7 +898,7 @@ impl Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::{Value as V, json};
+    use serde_json::Value as V;
 
     fn exchange(host: &str, msg: &str, body: &[u8]) -> Vec<u8> {
         let mut c = TcpStream::connect(host).unwrap();
@@ -906,7 +934,7 @@ mod tests {
         let file = root.path().join("Čaj & žluť.png");
         let bytes = (0..179200).map(|k| k as u8).collect::<Vec<_>>();
         fs::write(&file, &bytes).unwrap();
-        let share = Share::start(Ipv4Addr::LOCALHOST, out.clone(), vec![file]).unwrap();
+        let share = Share::start_on(Ipv4Addr::LOCALHOST, 0, out.clone(), vec![file]).unwrap();
         let s = &share.state;
         assert_eq!(content(&request(s, "GET", "", &[])), PAGE.as_bytes());
         let data: V = serde_json::from_slice(content(&request(s, "GET", "files", &[]))).unwrap();
@@ -930,7 +958,7 @@ mod tests {
     #[test]
     fn parallel_uploads_with_matching_names_do_not_overwrite() {
         let root = tempfile::tempdir().unwrap();
-        let share = Share::start(Ipv4Addr::LOCALHOST, root.path().into(), vec![]).unwrap();
+        let share = Share::start_on(Ipv4Addr::LOCALHOST, 0, root.path().into(), vec![]).unwrap();
         let s = &share.state;
         thread::scope(|scope| {
             for bytes in [b"one", b"two"] {
@@ -954,7 +982,8 @@ mod tests {
     #[test]
     fn phone_rejects_bad_requests_and_incomplete_uploads() {
         let root = tempfile::tempdir().unwrap();
-        let share = Share::start(Ipv4Addr::LOCALHOST, root.path().to_path_buf(), vec![]).unwrap();
+        let share =
+            Share::start_on(Ipv4Addr::LOCALHOST, 0, root.path().to_path_buf(), vec![]).unwrap();
         let s = &share.state;
         let host = &s.host;
         let token = &s.prefix;
