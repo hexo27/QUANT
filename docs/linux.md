@@ -5,7 +5,7 @@ engine, library and duplicate finder with the Windows application. It has its
 own native egui front-end in `src/linux_app.rs`; the original Windows
 application stays in `src/win.rs` and is compiled only on Windows.
 
-**75 of the 99 tools work on Linux today.** The other 24 stay listed in the
+**80 of the 99 tools work on Linux today.** The other 19 stay listed in the
 catalog with their description and are marked **Windows** so both builds show
 the same tools.
 
@@ -17,6 +17,10 @@ Requirements:
 - a working X11 or Wayland session with OpenGL/EGL and `libxkbcommon`
   (standard `winit`/`glow` requirements; on Debian/Ubuntu:
   `libxkbcommon-dev libgl1-mesa-dev libegl1-mesa-dev libwayland-dev libx11-dev`)
+- ALSA development headers for microphone recording:
+  `libasound2-dev pkg-config` (the audio device is opened through ALSA; on
+  PipeWire or PulseAudio systems the default ALSA `pulse`/`pipewire` device
+  forwards to the running sound server)
 - runtime tools, see below
 
 ```sh
@@ -42,7 +46,7 @@ names automatically.
 | --- | --- | --- |
 | `ffmpeg`, `ffprobe` | video/audio conversion, thumbnails | distro package (e.g. `ffmpeg`) or copy into `tools/` |
 | `yt-dlp` | online media downloads | distro package or `tools/yt-dlp` |
-| `node` | JS runtime for yt-dlp and helper scripts | distro package or `tools/node` |
+| `node` | JS runtime for yt-dlp, File link relay uploads and helper scripts | distro package or `tools/node` |
 | `libonnxruntime.so` | Remove background, Voice Split | official [ONNX Runtime](https://github.com/microsoft/onnxruntime/releases) Linux x64 build (1.20.1 tested), copy to `tools/libonnxruntime.so` |
 | `u2netp.onnx` | Remove background | from the QUANT release archive or the [rembg](https://github.com/danielgatis/rembg/releases) `u2netp.onnx`, copy to `tools/u2netp.onnx` |
 
@@ -77,7 +81,7 @@ QUANT --run duplicate ~/Pictures
 Results are saved to the output folder (`~/QUANT` by default), sorted into the
 same `Videos`, `Images`, `Audio`, … subfolders as on Windows.
 
-## Available tools (75)
+## Available tools (80)
 
 | Kind | Count | Tools |
 | --- | --- | --- |
@@ -85,33 +89,57 @@ same `Videos`, `Images`, `Audio`, … subfolders as on Windows.
 | Online media | 16 | YouTube, TikTok, Twitch, Kick, Instagram, Streamable, Dailymotion and X (Twitter) → MP4 / MP3 |
 | Text and developer tools | 15 | Word count, Letter case, Clean lines, JSON formatter, Base64, URL encoding, Password maker, UUID generator, Color picker, Unix time, Data size, Percentages, Stopwatch, Countdown, Random picker |
 | Photos and colour | 7 | Color Finder, Photo palette, Image info, Color contrast, Color shades, Gradient maker, Create QR code |
-| Files | 1 | Duplicate (identical files and similar photos) |
+| Files | 3 | Duplicate (identical files and similar photos), Auto Sorter, Disk map |
+| Phone & sharing | 2 | Phone transfer, File link |
+| Audio recording | 1 | Record Voice |
 
 The library page lists results from the output folder and can open or move
 them to the freedesktop trash.
 
-## Windows-only tools (24)
+### Notes on the Linux implementations
+
+- **Phone transfer** runs the same LAN HTTP server and QR page (`ui/phone.html`)
+  as Windows, with local IP detection through `if-addrs`, upload/download,
+  notes and expiry.
+- **File link** uploads to the same Node relay as Windows (`ui/send.cjs`) and
+  needs `node` on `PATH` or in `tools/`.
+- **Record Voice** captures through ALSA/`cpal` with the same DSP chain as
+  Windows (gain, low-cut, RNNoise noise suppression, leveler, limiter, 5-second
+  auto-tune) and writes 48 kHz WAV files. No external recorder or `ffmpeg`
+  invocation is used.
+- **Auto Sorter** stores rules and per-profile settings in the shared
+  preferences file and keeps its undo history in
+  `$XDG_CONFIG_HOME/QUANT/sorter-history.json`. It reads the XDG user folders
+  (`Desktop`, `Downloads`, …) and compares files by device/inode/mtime.
+- **Disk map** scans without following symlinks and moves to the freedesktop
+  trash while protecting system directories and the home/config/executable
+  ancestors. The root chooser shows mounted filesystems with free-space bars
+  from `statvfs`.
+
+## Windows-only tools (19)
 
 | Area | Tools |
 | --- | --- |
 | Recording & screen | Recording, Clipping, Screenshot |
 | Display | Display colour |
-| Audio | App mixer, Microphone, Record Voice, AI Voice Changer |
-| Phone & sharing | Phone transfer, File link, Virtual Microphone, Virtual Camera, Remote Touchpad, Universal Clipboard, Virtual Display, Wi-Fi Speaker |
+| Audio | App mixer, Microphone, AI Voice Changer |
+| Phone & sharing | Virtual Microphone, Virtual Camera, Remote Touchpad, Universal Clipboard, Virtual Display, Wi-Fi Speaker |
 | Screen reading | Live OCR, Live Translator |
-| Files & automation | Auto Sorter, Disk map, Uninstaller, Restore, Limiter, Auto clicker |
+| Files & automation | Uninstaller, Restore, Limiter, Auto clicker |
 
 These depend on Windows APIs (Windows Graphics Capture, Media Foundation,
-WASAPI, Windows OCR, registry, Win32 input injection). They are planned as
-separate Linux back-ends:
+WASAPI mixing, Windows OCR, registry, Win32 input injection, virtual drivers).
+They are planned as separate Linux back-ends:
 
 - screen capture: PipeWire/XDG Desktop Portal + FFmpeg or GStreamer
-- audio: PipeWire or PulseAudio mixing and capture
+- audio mixing and virtual devices: PipeWire or PulseAudio mixing and capture
 - OCR/translation: Tesseract (or a similar local engine) and the existing
   translation helper scripts
 - phone bridge: `ui/bridge.cjs` is mostly portable; the Rust side needs a
-  Linux friendly listener/TLS pairing flow
-- file tools: sorter and disk map without Windows file attributes or registry
+  Linux friendly listener/TLS pairing flow for the virtual camera/microphone,
+  remote touchpad, clipboard, virtual display and Wi-Fi speaker
+- Windows system tools: uninstaller, restore points, limiter and auto clicker
+  need Linux equivalents (desktop entries/packages, XDG portals, uinput/evdev)
 - tray icon and global shortcuts via StatusNotifierItem / XDG portals
 
 ## Linux integration
@@ -128,6 +156,12 @@ separate Linux back-ends:
 - Opening files/folders uses `xdg-open`; copying a file path puts a `file://`
   URI on the clipboard.
 - Autostart uses `~/.config/autostart/QUANT.desktop`.
+- Auto Sorter history: `$XDG_CONFIG_HOME/QUANT/sorter-history.json`.
+- Microphone capture uses ALSA via `cpal`; audio devices are listed from the
+  ALSA/PipeWire/PulseAudio plugins and the selected device id is stored in
+  preferences.
+- Phone transfer and File link open their own windows; File link invokes
+  `node` from `tools/` or `PATH`.
 
 ## Source layout changes
 
@@ -136,10 +170,11 @@ separate Linux back-ends:
 | `src/main.rs` | Small cross-platform entry point, picks `win` or `linux_app` |
 | `src/win.rs` | Unchanged Windows application module tree (compiled with `cfg(windows)`) |
 | `src/linux_app.rs` | Linux egui front-end, CLI helpers and UI tests |
+| `src/linux/*.rs` | Linux-only tool modules (phone, share, narration, sorter, disk) included by `linux_app.rs` |
 | `src/lib.rs` and its modules | Shared engine (`engine.rs`, `extras.rs`, `mega.rs`, `pictures.rs`, `split.rs`, `workshop.rs`, `system.rs`) |
 | `src/system.rs` | Platform modules: Windows Registry/Shell APIs, Linux freedesktop implementations |
 | `build.rs` | C++/WinRT capture and Windows libraries are compiled only on Windows |
-| `Cargo.toml` | Windows-only dependencies moved to `target.'cfg(windows)'`; Linux windowing/portal features enabled |
+| `Cargo.toml` | Windows-only dependencies moved to `target.'cfg(windows)'`; Linux windowing/portal features enabled; non-Windows `cpal`/`libc` for audio capture and filesystem stats |
 
 The Windows application keeps its original module tree, commands and behavior:
 `cargo check --all-targets`, `sestavit.ps1` and the existing Windows tests

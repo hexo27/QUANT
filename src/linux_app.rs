@@ -27,6 +27,17 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "linux/disk.rs"]
+mod disk;
+#[path = "linux/narration.rs"]
+mod narration;
+#[path = "linux/phone.rs"]
+mod phone;
+#[path = "linux/share.rs"]
+mod share;
+#[path = "linux/sorter.rs"]
+mod sorter;
+
 const BG: Color32 = Color32::from_rgb(11, 11, 14);
 const PANEL: Color32 = Color32::from_rgb(19, 19, 22);
 const FIELD: Color32 = Color32::from_rgb(25, 25, 29);
@@ -70,6 +81,9 @@ struct Prefs {
     folder: PathBuf,
     options: HashMap<String, String>,
     favs: HashSet<String>,
+    phone_ip: String,
+    narration: narration::Settings,
+    sorter: sorter::Config,
 }
 
 impl Default for Prefs {
@@ -79,6 +93,9 @@ impl Default for Prefs {
             folder: default_folder(),
             options: HashMap::new(),
             favs: HashSet::new(),
+            phone_ip: String::new(),
+            narration: narration::Settings::default(),
+            sorter: sorter::Config::default(),
         }
     }
 }
@@ -145,7 +162,8 @@ fn catalog(en: bool) -> Vec<Tool> {
 /// catalog so the two builds list the same 99 tools.
 fn supported(t: &Tool) -> bool {
     match t.kind.as_str() {
-        "file" | "url" | "quick" | "studio" | "finder" | "text" | "duplicate" => true,
+        "file" | "url" | "quick" | "studio" | "finder" | "text" | "duplicate" | "phone"
+        | "share" | "sorter" | "disk" | "narration" => true,
         _ => false,
     }
 }
@@ -162,24 +180,25 @@ fn unsupported_reason(kind: &str, en: bool) -> String {
             "vyžaduje Windows API pro nastavení monitoru",
             "needs Windows display APIs",
         ),
-        "mixer" | "microphone" | "narration" | "voice" => tr(
+        "mixer" | "microphone" | "voice" => {
+            tr(en, "vyžaduje WASAPI a Windows audio", "needs WASAPI audio")
+        }
+        "wifimic" | "wificam" | "touchpad" | "clipboard" | "second" | "speaker" => tr(
             en,
-            "vyžaduje WASAPI a Windows audio",
-            "needs WASAPI audio",
-        ),
-        "phone" | "wifimic" | "wificam" | "touchpad" | "clipboard" | "second" | "speaker"
-        | "share" => tr(
-            en,
-            "mobilní přenos zatím běží jen přes Windows služby",
-            "phone sharing is not ported yet",
+            "mobilní přenos a virtuální zařízení zatím nejsou portované",
+            "phone bridge and virtual devices are not ported yet",
         ),
         "ocr" | "translate" => tr(
             en,
             "vyžaduje Windows OCR a překladové služby",
             "needs Windows OCR and translation services",
         ),
-        "clicker" => tr(en, "vyžaduje Windows vstupní API", "needs Windows input APIs"),
-        "disk" | "uninstall" | "sorter" | "restore" | "limiter" => tr(
+        "clicker" => tr(
+            en,
+            "vyžaduje Windows vstupní API",
+            "needs Windows input APIs",
+        ),
+        "uninstall" | "restore" | "limiter" => tr(
             en,
             "vyžaduje Windows API pro soubory a registry",
             "needs Windows file and registry APIs",
@@ -718,6 +737,11 @@ struct LinuxApp {
     lib_busy: bool,
     dup: DupState,
     folder_edit: String,
+    phone: phone::Panel,
+    share: share::Panel,
+    narration: narration::Panel,
+    sorter: sorter::Panel,
+    disk: disk::Panel,
 }
 
 impl LinuxApp {
@@ -755,6 +779,11 @@ impl LinuxApp {
             lib_busy: false,
             dup: DupState::default(),
             folder_edit: String::new(),
+            phone: phone::Panel::default(),
+            share: share::Panel::default(),
+            narration: narration::Panel::default(),
+            sorter: sorter::Panel::default(),
+            disk: disk::Panel::default(),
         }
     }
 
@@ -772,7 +801,9 @@ impl LinuxApp {
     }
 
     fn select_tool(&mut self, i: usize) {
-        let Some(t) = self.items.get(i).cloned() else { return };
+        let Some(t) = self.items.get(i).cloned() else {
+            return;
+        };
         self.selected = Some(i);
         self.selected_id = t.id.clone();
         self.note_option(&t);
@@ -784,7 +815,9 @@ impl LinuxApp {
 
     fn note_option(&mut self, t: &Tool) {
         if !self.p.options.contains_key(&t.id) {
-            self.p.options.insert(t.id.clone(), t.opt.clone().unwrap_or_default());
+            self.p
+                .options
+                .insert(t.id.clone(), t.opt.clone().unwrap_or_default());
         }
     }
 
@@ -897,7 +930,11 @@ impl LinuxApp {
 
     fn top_bar(&mut self, ctx: &Context) {
         egui::TopBottomPanel::top("top")
-            .frame(Frame::new().fill(PANEL).inner_margin(Margin::symmetric(14, 8)))
+            .frame(
+                Frame::new()
+                    .fill(PANEL)
+                    .inner_margin(Margin::symmetric(14, 8)),
+            )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     if let Some(tex) = self.icons.get("brand") {
@@ -943,7 +980,11 @@ impl LinuxApp {
         egui::SidePanel::left("tools")
             .exact_width(330.)
             .resizable(false)
-            .frame(Frame::new().fill(PANEL).inner_margin(Margin::symmetric(12, 10)))
+            .frame(
+                Frame::new()
+                    .fill(PANEL)
+                    .inner_margin(Margin::symmetric(12, 10)),
+            )
             .show(ctx, |ui| {
                 ui.add(
                     TextEdit::singleline(&mut self.search)
@@ -1024,17 +1065,13 @@ impl LinuxApp {
             Color32::TRANSPARENT
         };
         if fill != Color32::TRANSPARENT {
-            ui.painter()
-                .rect_filled(rect, 7, fill);
+            ui.painter().rect_filled(rect, 7, fill);
         }
         let col = if ok { TEXT } else { MUTED };
         if let Some(tex) = self.icons.get(&t.id) {
             ui.painter().image(
                 tex.id(),
-                egui::Rect::from_center_size(
-                    rect.left_center() + vec2(22., 0.),
-                    Vec2::splat(18.),
-                ),
+                egui::Rect::from_center_size(rect.left_center() + vec2(22., 0.), Vec2::splat(18.)),
                 egui::Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)),
                 if selected { ACCENT } else { col },
             );
@@ -1107,7 +1144,8 @@ impl LinuxApp {
         let ok = supported(&t);
         ui.horizontal(|ui| {
             let (r, _) = ui.allocate_exact_size(Vec2::splat(38.), Sense::hover());
-            ui.painter().rect_filled(r, 9, Color32::from_rgb(23, 47, 38));
+            ui.painter()
+                .rect_filled(r, 9, Color32::from_rgb(23, 47, 38));
             self.icon(ui, &t.id, r.center(), 22., ACCENT);
             ui.vertical(|ui| {
                 ui.label(RichText::new(&t.title).size(19.).strong().color(TEXT));
@@ -1142,11 +1180,7 @@ impl LinuxApp {
             ui.add_space(4.);
             ui.colored_label(
                 RED,
-                format!(
-                    "{} {}",
-                    tr(en, "Chybí:", "Missing:"),
-                    missing.join(", ")
-                ),
+                format!("{} {}", tr(en, "Chybí:", "Missing:"), missing.join(", ")),
             );
         }
         ui.separator();
@@ -1169,6 +1203,21 @@ impl LinuxApp {
             }
             "finder" => self.finder_tool(ui, &t),
             "duplicate" => self.duplicate_tool(ui),
+            "phone" => {
+                let folder = self.p.folder.join("Phone");
+                self.phone
+                    .ui(ui, en, &folder, &mut self.p.phone_ip, &mut self.notice);
+            }
+            "share" => self.share.ui(ui, en, &mut self.notice),
+            "narration" => {
+                // Never open a real microphone in headless UI tests.
+                self.narration
+                    .ui(ui, en, &mut self.p.narration, &self.p.folder, !cfg!(test));
+            }
+            "sorter" => {
+                self.sorter.ui(ui, en, &mut self.p.sorter);
+            }
+            "disk" => self.disk.ui(ui, en),
             _ => {}
         }
         self.results(ui);
@@ -1193,7 +1242,11 @@ impl LinuxApp {
             ui.label(
                 RichText::new(format!(
                     "{} {} / {}",
-                    tr(en, "V této linuxové verzi je dostupných", "Available in this Linux build:"),
+                    tr(
+                        en,
+                        "V této linuxové verzi je dostupných",
+                        "Available in this Linux build:"
+                    ),
                     supported_count,
                     self.items.len()
                 ))
@@ -1240,13 +1293,9 @@ impl LinuxApp {
                 .into_owned();
             if ui
                 .add(
-                    Button::new(
-                        RichText::new(format!("✓  {name}"))
-                            .color(TEXT)
-                            .size(14.),
-                    )
-                    .frame(true)
-                    .min_size(vec2(ui.available_width(), 40.)),
+                    Button::new(RichText::new(format!("✓  {name}")).color(TEXT).size(14.))
+                        .frame(true)
+                        .min_size(vec2(ui.available_width(), 40.)),
                 )
                 .on_hover_text(p.to_string_lossy())
                 .clicked()
@@ -1309,7 +1358,13 @@ impl LinuxApp {
             DragValue::new(&mut n)
                 .range(min..=max)
                 .speed(step.max(0.01))
-                .max_decimals(if step < 0.1 { 2 } else if step < 1. { 1 } else { 0 }),
+                .max_decimals(if step < 0.1 {
+                    2
+                } else if step < 1. {
+                    1
+                } else {
+                    0
+                }),
         );
         if resp.changed() || v.is_empty() {
             if step >= 1. {
@@ -1335,9 +1390,7 @@ impl LinuxApp {
         ui.horizontal(|ui| {
             ui.spinner();
             let mut label = tr(en, "Zpracovávám…", "Processing…").to_owned();
-            if online
-                && let Some(p) = engine::download_percent()
-            {
+            if online && let Some(p) = engine::download_percent() {
                 label = format!("{label} {p} %");
             }
             ui.label(RichText::new(label).color(MUTED));
@@ -1388,7 +1441,11 @@ impl LinuxApp {
                 if ui.button(tr(en, "Vyměnit", "Replace")).clicked() {
                     self.pick_files(t, ui.ctx());
                 }
-                if ui.button("×").on_hover_text(tr(en, "Odebrat", "Remove")).clicked() {
+                if ui
+                    .button("×")
+                    .on_hover_text(tr(en, "Odebrat", "Remove"))
+                    .clicked()
+                {
                     self.form.files.clear();
                     self.form.preview_frame = None;
                     self.paths.clear();
@@ -1396,25 +1453,21 @@ impl LinuxApp {
                 }
             });
         } else {
-            let (rect, resp) = ui.allocate_exact_size(
-                vec2(ui.available_width(), 128.),
-                Sense::click(),
-            );
+            let (rect, resp) =
+                ui.allocate_exact_size(vec2(ui.available_width(), 128.), Sense::click());
             let hover = resp.hovered();
             ui.painter().rect(
                 rect,
                 11,
-                if hover { Color32::from_rgb(29, 34, 34) } else { FIELD },
+                if hover {
+                    Color32::from_rgb(29, 34, 34)
+                } else {
+                    FIELD
+                },
                 Stroke::new(1.0_f32, if hover { ACCENT } else { LINE }),
                 StrokeKind::Inside,
             );
-            self.icon(
-                ui,
-                "upload",
-                rect.center() - vec2(0., 24.),
-                30.,
-                TEXT,
-            );
+            self.icon(ui, "upload", rect.center() - vec2(0., 24.), 30., TEXT);
             ui.painter().text(
                 rect.center() + vec2(0., 10.),
                 Align2::CENTER_CENTER,
@@ -1429,9 +1482,7 @@ impl LinuxApp {
             ui.painter().text(
                 rect.center() + vec2(0., 32.),
                 Align2::CENTER_CENTER,
-                t.formats
-                    .as_deref()
-                    .unwrap_or("PNG, JPG, WebP, BMP, GIF"),
+                t.formats.as_deref().unwrap_or("PNG, JPG, WebP, BMP, GIF"),
                 FontId::proportional(12.),
                 MUTED,
             );
@@ -1471,7 +1522,11 @@ impl LinuxApp {
             if self.form.quality.is_empty() {
                 self.form.quality = "normal".into();
             }
-            ui.label(RichText::new(tr(en, "Kvalita", "Quality")).size(14.).strong());
+            ui.label(
+                RichText::new(tr(en, "Kvalita", "Quality"))
+                    .size(14.)
+                    .strong(),
+            );
             ComboBox::from_id_salt("mega-quality")
                 .width(220.)
                 .selected_text(match self.form.quality.as_str() {
@@ -1505,10 +1560,7 @@ impl LinuxApp {
         Self::hint(ui, t);
         ui.add_space(10.);
         let ready = !self.busy && !self.form.files.is_empty();
-        let action = t
-            .action
-            .as_deref()
-            .unwrap_or(tr(en, "Převést", "Convert"));
+        let action = t.action.as_deref().unwrap_or(tr(en, "Převést", "Convert"));
         if ui
             .add_enabled(ready, Button::new(RichText::new(action).strong()))
             .clicked()
@@ -1554,11 +1606,11 @@ impl LinuxApp {
             };
             ui.add(
                 TextEdit::singleline(&mut self.form.input)
-                    .hint_text(
-                        t.placeholder
-                            .as_deref()
-                            .unwrap_or(tr(en, "Vlož odkaz na video…", "Paste a video link…")),
-                    )
+                    .hint_text(t.placeholder.as_deref().unwrap_or(tr(
+                        en,
+                        "Vlož odkaz na video…",
+                        "Paste a video link…",
+                    )))
                     .margin(Margin::symmetric(10, 10))
                     .desired_width(ui.available_width() - 86.),
             );
@@ -1607,7 +1659,10 @@ impl LinuxApp {
         }
         ui.add_space(10.);
         let ready = !self.busy && !self.form.input.trim().is_empty() && !invalid;
-        let action = t.action.as_deref().unwrap_or(tr(en, "Stáhnout", "Download"));
+        let action = t
+            .action
+            .as_deref()
+            .unwrap_or(tr(en, "Stáhnout", "Download"));
         if ui
             .add_enabled(ready, Button::new(RichText::new(action).strong()))
             .clicked()
@@ -1802,12 +1857,14 @@ impl LinuxApp {
             let enabled = id != "draw" || !f.input.trim().is_empty();
             changed |= ui
                 .add_enabled_ui(enabled, |ui| {
-                    ui.add(Button::new(RichText::new(if id == "draw" {
-                        tr(en, "Vylosovat", "Draw")
-                    } else {
-                        tr(en, "Vygenerovat", "Generate")
-                    })
-                    .strong()))
+                    ui.add(Button::new(
+                        RichText::new(if id == "draw" {
+                            tr(en, "Vylosovat", "Draw")
+                        } else {
+                            tr(en, "Vygenerovat", "Generate")
+                        })
+                        .strong(),
+                    ))
                     .clicked()
                 })
                 .inner;
@@ -1900,7 +1957,11 @@ impl LinuxApp {
             ui.painter().rect(
                 rect,
                 11,
-                if hover { Color32::from_rgb(29, 34, 34) } else { FIELD },
+                if hover {
+                    Color32::from_rgb(29, 34, 34)
+                } else {
+                    FIELD
+                },
                 Stroke::new(1.0_f32, if hover { ACCENT } else { LINE }),
                 StrokeKind::Inside,
             );
@@ -1908,7 +1969,11 @@ impl LinuxApp {
             ui.painter().text(
                 rect.center() + vec2(0., 4.),
                 Align2::CENTER_CENTER,
-                tr(en, "Vybrat nebo přetáhnout obrázek", "Select or drop an image"),
+                tr(
+                    en,
+                    "Vybrat nebo přetáhnout obrázek",
+                    "Select or drop an image",
+                ),
                 FontId::proportional(16.),
                 TEXT,
             );
@@ -1977,13 +2042,8 @@ impl LinuxApp {
             },
         );
         let (rect, resp) = area;
-        ui.painter().rect(
-            rect,
-            9,
-            BG,
-            Stroke::new(1.0_f32, LINE),
-            StrokeKind::Inside,
-        );
+        ui.painter()
+            .rect(rect, 9, BG, Stroke::new(1.0_f32, LINE), StrokeKind::Inside);
         let scale = ((rect.width() - 8.) / tex_size.x).min((rect.height() - 8.) / tex_size.y);
         let size = tex_size * scale.max(0.001);
         let img_rect = egui::Rect::from_center_size(rect.center(), size);
@@ -2000,10 +2060,7 @@ impl LinuxApp {
             {
                 let nx = ((p.x - img_rect.left()) / img_rect.width()).clamp(0., 0.999);
                 let ny = ((p.y - img_rect.top()) / img_rect.height()).clamp(0., 0.999);
-                ph.xy = (
-                    (nx * w as f32) as u32,
-                    (ny * h as f32) as u32,
-                );
+                ph.xy = ((nx * w as f32) as u32, (ny * h as f32) as u32);
             }
             let center = pos2(
                 img_rect.left() + (ph.xy.0 as f32 + 0.5) / w as f32 * img_rect.width(),
@@ -2059,7 +2116,10 @@ impl LinuxApp {
             );
             if ui
                 .put(
-                    egui::Rect::from_center_size(row.right_center() - vec2(34., 0.), vec2(52., 28.)),
+                    egui::Rect::from_center_size(
+                        row.right_center() - vec2(34., 0.),
+                        vec2(52., 28.),
+                    ),
                     Button::new("HEX"),
                 )
                 .clicked()
@@ -2068,15 +2128,22 @@ impl LinuxApp {
             }
             if ui
                 .put(
-                    egui::Rect::from_center_size(row.right_center() - vec2(92., 0.), vec2(52., 28.)),
+                    egui::Rect::from_center_size(
+                        row.right_center() - vec2(92., 0.),
+                        vec2(52., 28.),
+                    ),
                     Button::new("RGB"),
                 )
                 .clicked()
             {
-                ui.ctx().copy_text(format!("rgb({}, {}, {})", px[0], px[1], px[2]));
+                ui.ctx()
+                    .copy_text(format!("rgb({}, {}, {})", px[0], px[1], px[2]));
             }
         } else if t.id == "palette" {
-            ui.label(format!("{w} × {h} px · {:.2} MP", w as f32 * h as f32 / 1e6));
+            ui.label(format!(
+                "{w} × {h} px · {:.2} MP",
+                w as f32 * h as f32 / 1e6
+            ));
             ui.horizontal_wrapped(|ui| {
                 let colors = ph.colors.clone();
                 for c in colors {
@@ -2126,7 +2193,8 @@ impl LinuxApp {
                 .map(|p| p.display().to_string())
                 .unwrap_or_else(|| tr(en, "Vybrat složku…", "Choose folder…").into());
             let text = RichText::new(label.clone());
-            let response = ui.add(Button::new(text).min_size(vec2(ui.available_width() - 90., 34.)));
+            let response =
+                ui.add(Button::new(text).min_size(vec2(ui.available_width() - 90., 34.)));
             if response.clicked()
                 && let Some(dir) = rfd::FileDialog::new().pick_folder()
             {
@@ -2151,7 +2219,10 @@ impl LinuxApp {
         let ready = self.dup.folder.is_some() && !self.dup.busy && !self.busy;
         ui.horizontal(|ui| {
             if ui
-                .add_enabled(ready, Button::new(RichText::new(tr(en, "Prohledat", "Scan")).strong()))
+                .add_enabled(
+                    ready,
+                    Button::new(RichText::new(tr(en, "Prohledat", "Scan")).strong()),
+                )
                 .clicked()
             {
                 let folder = self.dup.folder.clone().unwrap();
@@ -2190,12 +2261,7 @@ impl LinuxApp {
             ));
             if scan.groups.is_empty() {
                 ui.label(
-                    RichText::new(tr(
-                        en,
-                        "Žádné duplicity.",
-                        "No duplicates found.",
-                    ))
-                    .color(MUTED),
+                    RichText::new(tr(en, "Žádné duplicity.", "No duplicates found.")).color(MUTED),
                 );
             }
             ScrollArea::vertical()
@@ -2260,7 +2326,11 @@ impl LinuxApp {
             self.refresh_library();
         }
         ui.horizontal(|ui| {
-            ui.label(RichText::new(tr(en, "Knihovna", "Library")).size(19.).strong());
+            ui.label(
+                RichText::new(tr(en, "Knihovna", "Library"))
+                    .size(19.)
+                    .strong(),
+            );
             ui.label(
                 RichText::new(self.p.folder.to_string_lossy())
                     .size(12.)
@@ -2323,8 +2393,10 @@ impl LinuxApp {
                         _ => "folder",
                     };
                     self.icon(ui, icon_key, rect.left_center() + vec2(20., 0.), 17., MUTED);
-                    let trash_rect =
-                        egui::Rect::from_center_size(rect.right_center() - vec2(42., 0.), vec2(68., 28.));
+                    let trash_rect = egui::Rect::from_center_size(
+                        rect.right_center() - vec2(42., 0.),
+                        vec2(68., 28.),
+                    );
                     let open_rect = trash_rect.translate(vec2(-74., 0.));
                     let text_painter = ui.painter().with_clip_rect(egui::Rect::from_min_max(
                         rect.min,
@@ -2340,7 +2412,12 @@ impl LinuxApp {
                     text_painter.text(
                         rect.left_center() + vec2(38., 9.),
                         Align2::LEFT_CENTER,
-                        format!("{} · {} · {}", e.kind, size_label(e.size), date_label(e.modified)),
+                        format!(
+                            "{} · {} · {}",
+                            e.kind,
+                            size_label(e.size),
+                            date_label(e.modified)
+                        ),
                         FontId::proportional(11.),
                         MUTED,
                     );
@@ -2382,7 +2459,11 @@ impl LinuxApp {
 
     fn settings_ui(&mut self, ui: &mut Ui) {
         let en = self.p.en;
-        ui.label(RichText::new(tr(en, "Nastavení", "Settings")).size(19.).strong());
+        ui.label(
+            RichText::new(tr(en, "Nastavení", "Settings"))
+                .size(19.)
+                .strong(),
+        );
         ui.separator();
         ui.add_space(6.);
         ui.label(RichText::new(tr(en, "Jazyk", "Language")).strong());
@@ -2437,13 +2518,13 @@ impl LinuxApp {
             let path = engine::tool(name);
             let ok = path.is_absolute()
                 || std::env::var_os("PATH")
-                    .map(|p| std::env::split_paths(&p).any(|d| d.join(path.file_name().unwrap()).is_file()))
+                    .map(|p| {
+                        std::env::split_paths(&p)
+                            .any(|d| d.join(path.file_name().unwrap()).is_file())
+                    })
                     .unwrap_or(false);
             ui.horizontal(|ui| {
-                ui.colored_label(
-                    if ok { ACCENT } else { RED },
-                    if ok { "●" } else { "○" },
-                );
+                ui.colored_label(if ok { ACCENT } else { RED }, if ok { "●" } else { "○" });
                 ui.label(format!("{label}: "));
                 ui.label(
                     RichText::new(if path.is_absolute() {
@@ -2459,13 +2540,21 @@ impl LinuxApp {
         }
         let model = engine::tools().join("u2netp.onnx");
         ui.horizontal(|ui| {
-            ui.colored_label(if model.is_file() { ACCENT } else { RED }, if model.is_file() { "●" } else { "○" });
+            ui.colored_label(
+                if model.is_file() { ACCENT } else { RED },
+                if model.is_file() { "●" } else { "○" },
+            );
             ui.label("u2netp.onnx: ");
             ui.label(
                 RichText::new(if model.is_file() {
                     model.display().to_string()
                 } else {
-                    tr(en, "nenalezeno (Remove background)", "not found (Remove background)").into()
+                    tr(
+                        en,
+                        "nenalezeno (Remove background)",
+                        "not found (Remove background)",
+                    )
+                    .into()
                 })
                 .color(MUTED),
             );
@@ -2538,7 +2627,10 @@ fn clock_ui(ui: &mut Ui, c: &mut Clock, count: bool, en: bool) {
         ui.add_enabled_ui(!running, |ui| {
             ui.horizontal(|ui| {
                 for m in [1u64, 5, 10, 25] {
-                    if ui.selectable_label(c.mins == m, format!("{m} min")).clicked() {
+                    if ui
+                        .selectable_label(c.mins == m, format!("{m} min"))
+                        .clicked()
+                    {
                         c.mins = m;
                         c.elapsed = Duration::ZERO;
                     }
@@ -2564,7 +2656,11 @@ fn clock_ui(ui: &mut Ui, c: &mut Clock, count: bool, en: bool) {
         c.since = None;
         c.elapsed = total;
     }
-    let d = if count { total.saturating_sub(elapsed) } else { elapsed };
+    let d = if count {
+        total.saturating_sub(elapsed)
+    } else {
+        elapsed
+    };
     let text = format!(
         "{:02}:{:02}:{:02}.{:02}",
         d.as_secs() / 3600,
@@ -2573,13 +2669,8 @@ fn clock_ui(ui: &mut Ui, c: &mut Clock, count: bool, en: bool) {
         d.subsec_millis() / 10
     );
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 150.), Sense::hover());
-    ui.painter().rect(
-        rect,
-        12,
-        BG,
-        Stroke::new(1.0_f32, LINE),
-        StrokeKind::Inside,
-    );
+    ui.painter()
+        .rect(rect, 12, BG, Stroke::new(1.0_f32, LINE), StrokeKind::Inside);
     let color = if count && d.is_zero() { ACCENT } else { TEXT };
     ui.painter().text(
         rect.center() - vec2(0., 10.),
@@ -2593,10 +2684,8 @@ fn clock_ui(ui: &mut Ui, c: &mut Clock, count: bool, en: bool) {
     } else {
         elapsed.as_secs_f32() % 60. / 60.
     };
-    let rail = egui::Rect::from_center_size(
-        rect.center() + vec2(0., 46.),
-        vec2(rect.width() * 0.78, 4.),
-    );
+    let rail =
+        egui::Rect::from_center_size(rect.center() + vec2(0., 46.), vec2(rect.width() * 0.78, 4.));
     ui.painter().rect_filled(rail, 2, LINE);
     ui.painter().rect_filled(
         rail.with_max_x(rail.left() + rail.width() * progress.clamp(0., 1.)),
@@ -2640,7 +2729,9 @@ fn clock_ui(ui: &mut Ui, c: &mut Clock, count: bool, en: bool) {
     });
     for (i, lap) in c.laps.iter().enumerate().rev() {
         ui.horizontal(|ui| {
-            ui.label(RichText::new(format!("{}  {:02}", tr(en, "Kolo", "Lap"), i + 1)).color(MUTED));
+            ui.label(
+                RichText::new(format!("{}  {:02}", tr(en, "Kolo", "Lap"), i + 1)).color(MUTED),
+            );
             ui.label(RichText::new(lap).color(TEXT));
         });
     }
@@ -2720,11 +2811,8 @@ fn studio_ui(ui: &mut Ui, id: &str, f: &mut FormState, en: bool) {
                     (x as f32 + (if i < 0 { 0. } else { 255. } - x as f32) * (i as f32).abs() / 6.)
                         as u8
                 });
-                let label = RichText::new(hex(color)).color(if lum(color) > 0.18 {
-                    BG
-                } else {
-                    TEXT
-                });
+                let label =
+                    RichText::new(hex(color)).color(if lum(color) > 0.18 { BG } else { TEXT });
                 if ui.add(Button::new(label).fill(paint(color))).clicked() {
                     ui.ctx().copy_text(hex(color));
                     ui.data_mut(|d| d.insert_temp(copy_id, Instant::now()));
@@ -2792,7 +2880,23 @@ fn studio_ui(ui: &mut Ui, id: &str, f: &mut FormState, en: bool) {
 impl LinuxApp {
     fn paint(&mut self, ctx: &Context) {
         self.poll_messages();
-        if self.busy || self.dup.busy {
+        self.share.poll(ctx);
+        self.phone.expire(self.p.en);
+        self.sorter.poll(ctx);
+        self.disk.poll(self.p.en);
+        if self.busy
+            || self.dup.busy
+            || self.share.active()
+            || self.sorter.working()
+            || self.disk.scanning()
+            || self.disk.recycling()
+        {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
+        if self.phone.sharing() {
+            ctx.request_repaint_after(Duration::from_millis(500));
+        }
+        if self.narration.recording() || self.narration.measuring() {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
         self.top_bar(ctx);
@@ -2800,12 +2904,18 @@ impl LinuxApp {
             self.sidebar(ctx);
         }
         egui::CentralPanel::default()
-            .frame(Frame::new().fill(BG).inner_margin(Margin::symmetric(22, 16)))
+            .frame(
+                Frame::new()
+                    .fill(BG)
+                    .inner_margin(Margin::symmetric(22, 16)),
+            )
             .show(ctx, |ui| match self.page {
                 Page::Tools => self.tool_screen(ui),
                 Page::Library => self.library_ui(ui),
                 Page::Settings => self.settings_ui(ui),
             });
+        self.phone.idle();
+        self.narration.idle();
     }
 
     fn persist(&mut self) {
@@ -2858,7 +2968,11 @@ fn list_tools() {
             t.title
         );
     }
-    println!("\n{} tools, {} available on Linux", items.len(), items.iter().filter(|t| supported(t)).count());
+    println!(
+        "\n{} tools, {} available on Linux",
+        items.len(),
+        items.iter().filter(|t| supported(t)).count()
+    );
 }
 
 fn runtime_ok(name: &str, args: &[&str]) -> bool {
@@ -2867,7 +2981,9 @@ fn runtime_ok(name: &str, args: &[&str]) -> bool {
         path
     } else {
         match std::env::var_os("PATH") {
-            Some(p) => match std::env::split_paths(&p).find(|d| d.join(path.file_name().unwrap()).is_file()) {
+            Some(p) => match std::env::split_paths(&p)
+                .find(|d| d.join(path.file_name().unwrap()).is_file())
+            {
                 Some(dir) => dir.join(path.file_name().unwrap()),
                 None => return false,
             },
@@ -2904,7 +3020,10 @@ fn check_package() -> bool {
     }
     let lib = engine::tool("onnxruntime.dll");
     if !lib.is_absolute() {
-        eprintln!("Missing bundled ONNX Runtime: {}", engine::tool_file_name("onnxruntime.dll"));
+        eprintln!(
+            "Missing bundled ONNX Runtime: {}",
+            engine::tool_file_name("onnxruntime.dll")
+        );
         ok = false;
     }
     let model = engine::tools().join("u2netp.onnx");
@@ -2966,15 +3085,16 @@ fn run_cli(args: &[String]) -> i32 {
                 .map(|p| vec![p])
             }
         }
-        "duplicate" => workshop::duplicates(Path::new(source), option == "near", &cancel)
-            .map(|scan| {
+        "duplicate" => {
+            workshop::duplicates(Path::new(source), option == "near", &cancel).map(|scan| {
                 for (_, group) in scan.groups {
                     for p in group {
                         println!("{}", p.display());
                     }
                 }
                 Vec::new()
-            }),
+            })
+        }
         "quick" => match transform(id, source, &option, 1., true) {
             Some(out) => {
                 println!("{out}");
@@ -3197,8 +3317,21 @@ mod tests {
         let out = run(&mut app);
         assert!(!out.shapes.is_empty(), "start screen must draw");
         for id in [
-            "json", "mega", "ytvideo", "finder", "contrast", "duplicate", "qr", "watch",
-            "voicesplit", "capture",
+            "json",
+            "mega",
+            "ytvideo",
+            "finder",
+            "contrast",
+            "duplicate",
+            "qr",
+            "watch",
+            "voicesplit",
+            "capture",
+            "phone",
+            "filelink",
+            "sorter",
+            "disk",
+            "narration",
         ] {
             let i = app.items.iter().position(|t| t.id == id).unwrap();
             app.select_tool(i);
@@ -3212,6 +3345,34 @@ mod tests {
         app.page = Page::Settings;
         let out = run(&mut app);
         assert!(!out.shapes.is_empty(), "settings must draw");
+    }
+
+    #[test]
+    fn ported_linux_tools_are_available() {
+        let en = catalog(true);
+        for id in ["phone", "filelink", "sorter", "disk", "narration"] {
+            let tool = en.iter().find(|t| t.id == id).unwrap();
+            assert!(supported(tool), "{id} must be supported on Linux");
+        }
+        let available = en.iter().filter(|t| supported(t)).count();
+        assert_eq!(available, 80);
+        let missing: Vec<&str> = en
+            .iter()
+            .filter(|t| !supported(t))
+            .map(|t| t.id.as_str())
+            .collect();
+        assert_eq!(missing.len(), 19);
+        for id in [
+            "capture",
+            "clipping",
+            "screenshot",
+            "mixer",
+            "voice",
+            "ocr",
+            "uninstall",
+        ] {
+            assert!(missing.contains(&id), "{id} should stay Windows-only");
+        }
     }
 
     #[test]
