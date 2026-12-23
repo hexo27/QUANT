@@ -81,6 +81,8 @@ struct Prefs {
     folder: PathBuf,
     options: HashMap<String, String>,
     favs: HashSet<String>,
+    /// Selected online platform, matching the Windows `group` preference.
+    group: usize,
     phone_ip: String,
     narration: narration::Settings,
     sorter: sorter::Config,
@@ -93,6 +95,7 @@ impl Default for Prefs {
             folder: default_folder(),
             options: HashMap::new(),
             favs: HashSet::new(),
+            group: 0,
             phone_ip: String::new(),
             narration: narration::Settings::default(),
             sorter: sorter::Config::default(),
@@ -559,11 +562,36 @@ enum Page {
 #[derive(Clone, Copy, PartialEq)]
 enum Category {
     All,
-    Media,
     Online,
+    Media,
     Images,
     Other,
     Favorites,
+}
+
+/// Online platform sub-tabs, in the same order as the Windows app.
+const PLATFORMS: [(&str, &str); 8] = [
+    ("yt", "YouTube"),
+    ("tiktok", "TikTok"),
+    ("twitch", "Twitch"),
+    ("kick", "Kick"),
+    ("instagram", "Instagram"),
+    ("streamable", "Streamable"),
+    ("dailymotion", "Dailymotion"),
+    ("twitter", "X (Twitter)"),
+];
+
+fn platform_tint(key: &str) -> Color32 {
+    match key {
+        "yt" => Color32::from_rgb(255, 97, 103),
+        "tiktok" => Color32::from_rgb(88, 230, 226),
+        "twitch" => Color32::from_rgb(179, 135, 255),
+        "kick" => Color32::from_rgb(111, 231, 76),
+        "instagram" => Color32::from_rgb(255, 129, 178),
+        "streamable" => Color32::from_rgb(73, 201, 245),
+        "dailymotion" => Color32::from_rgb(122, 164, 255),
+        _ => TEXT,
+    }
 }
 
 fn load_photo(ctx: &Context, path: &Path) -> Result<PhotoState> {
@@ -1010,6 +1038,9 @@ impl LinuxApp {
                         }
                     }
                 });
+                if self.category == Category::Online {
+                    self.platform_tabs(ui, en);
+                }
                 ui.separator();
                 ScrollArea::vertical()
                     .id_salt("tool-list")
@@ -1030,7 +1061,7 @@ impl LinuxApp {
                             }
                         } else {
                             for i in 0..len {
-                                if self.category_matches(&self.items[i]) {
+                                if self.sidebar_visible(&self.items[i]) {
                                     order.push(i);
                                 }
                             }
@@ -1069,6 +1100,86 @@ impl LinuxApp {
             Category::Images => t.category == "images",
             Category::Other => t.category == "other",
             Category::Favorites => self.p.favs.contains(&t.id),
+        }
+    }
+
+    fn sidebar_visible(&self, t: &Tool) -> bool {
+        if !self.category_matches(t) {
+            return false;
+        }
+        if self.category == Category::Online {
+            let group = self.p.group.min(PLATFORMS.len() - 1);
+            return t.id.starts_with(PLATFORMS[group].0);
+        }
+        true
+    }
+
+    fn platform_tabs(&mut self, ui: &mut Ui, en: bool) {
+        if self.p.group >= PLATFORMS.len() {
+            self.p.group = 0;
+        }
+        let selected = self.p.group;
+        let icons = &self.icons;
+        ui.label(
+            RichText::new(tr(en, "Platforma", "Platform"))
+                .size(11.)
+                .color(MUTED),
+        );
+        let gap = 4.;
+        let w = (ui.available_width() - gap) / 2.;
+        let mut chosen = None;
+        for (row, pair) in PLATFORMS.chunks(2).enumerate() {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                for (col, &(key, name)) in pair.iter().enumerate() {
+                    let idx = row * 2 + col;
+                    let (rect, resp) = ui.allocate_exact_size(vec2(w, 30.), Sense::click());
+                    let tint = platform_tint(key);
+                    let active = selected == idx;
+                    let hover = resp.hovered();
+                    let bg = if active {
+                        PANEL.lerp_to_gamma(tint, 0.16)
+                    } else if hover {
+                        PANEL.lerp_to_gamma(tint, 0.08)
+                    } else {
+                        Color32::TRANSPARENT
+                    };
+                    let border = if active {
+                        tint
+                    } else if hover {
+                        LINE.lerp_to_gamma(tint, 0.5)
+                    } else {
+                        LINE
+                    };
+                    let p = ui.painter();
+                    p.rect(rect, 7, bg, Stroke::new(1.0, border), StrokeKind::Inside);
+                    let key_icon = format!("{key}video");
+                    if let Some(tex) = icons.get(&key_icon) {
+                        p.image(
+                            tex.id(),
+                            egui::Rect::from_center_size(
+                                rect.left_center() + vec2(19., 0.),
+                                Vec2::splat(16.),
+                            ),
+                            egui::Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)),
+                            tint,
+                        );
+                    }
+                    p.text(
+                        rect.left_center() + vec2(32., 0.),
+                        Align2::LEFT_CENTER,
+                        name,
+                        FontId::proportional(12.),
+                        if active { tint } else { TEXT },
+                    );
+                    if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                        chosen = Some(idx);
+                    }
+                }
+            });
+        }
+        if let Some(i) = chosen {
+            self.p.group = i;
         }
     }
 
@@ -3365,6 +3476,40 @@ mod tests {
         app.page = Page::Settings;
         let out = run(&mut app);
         assert!(!out.shapes.is_empty(), "settings must draw");
+    }
+
+    #[test]
+    fn platform_tabs_filter_online_tools() {
+        let ctx = Context::default();
+        let mut app = LinuxApp::create(&ctx);
+        app.p.en = true;
+        app.last = app.p.clone();
+        app.reload_catalog();
+        app.category = Category::Online;
+        for (idx, &(key, _)) in PLATFORMS.iter().enumerate() {
+            app.p.group = idx;
+            let ids: Vec<&str> = app
+                .items
+                .iter()
+                .filter(|t| app.sidebar_visible(t))
+                .map(|t| t.id.as_str())
+                .collect();
+            assert_eq!(ids.len(), 2, "platform {key}");
+            assert!(ids.iter().all(|id| id.starts_with(key)), "{key}: {ids:?}");
+        }
+        app.p.group = 4;
+        let out = ctx.run(Default::default(), |ctx| app.paint(ctx));
+        assert!(
+            out.shapes.iter().any(|s| matches!(&s.shape, egui::epaint::Shape::Text(t) if t.galley.text() == "Instagram")),
+            "platform tab must be visible"
+        );
+        let shown: Vec<&str> = app
+            .items
+            .iter()
+            .filter(|t| app.sidebar_visible(t))
+            .map(|t| t.id.as_str())
+            .collect();
+        assert_eq!(shown, ["instagramvideo", "instagramaudio"]);
     }
 
     #[test]
