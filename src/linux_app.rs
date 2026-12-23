@@ -633,6 +633,21 @@ fn setup(ctx: &Context) {
     style.spacing.button_padding = vec2(10., 6.);
     style.spacing.interact_size.y = 32.;
     style.animation_time = 0.13;
+    // Reserve a gutter for scroll bars so they never slide over tool rows,
+    // result buttons or the Windows badge when hovered.
+    let scroll = &mut style.spacing.scroll;
+    scroll.floating = true;
+    scroll.floating_allocated_width = 12.0;
+    scroll.bar_width = 8.0;
+    scroll.floating_width = 5.0;
+    scroll.handle_min_length = 28.0;
+    scroll.foreground_color = true;
+    scroll.dormant_background_opacity = 0.0;
+    scroll.active_background_opacity = 0.0;
+    scroll.interact_background_opacity = 0.0;
+    scroll.dormant_handle_opacity = 0.45;
+    scroll.active_handle_opacity = 0.65;
+    scroll.interact_handle_opacity = 1.0;
     ctx.set_style(style);
 }
 
@@ -1018,13 +1033,6 @@ impl LinuxApp {
                 if selected { ACCENT } else { col },
             );
         }
-        ui.painter().text(
-            rect.left_center() + vec2(42., -8.),
-            Align2::LEFT_CENTER,
-            &t.title,
-            FontId::proportional(14.),
-            col,
-        );
         if !ok {
             ui.painter().text(
                 rect.right_center() - vec2(8., 0.),
@@ -1034,7 +1042,19 @@ impl LinuxApp {
                 MUTED,
             );
         }
-        ui.painter().text(
+        let text_right = rect.right() - if ok { 8. } else { 56. };
+        let text_painter = ui.painter().with_clip_rect(egui::Rect::from_min_max(
+            rect.min,
+            pos2(text_right, rect.max.y),
+        ));
+        text_painter.text(
+            rect.left_center() + vec2(42., -8.),
+            Align2::LEFT_CENTER,
+            &t.title,
+            FontId::proportional(14.),
+            col,
+        );
+        text_painter.text(
             rect.left_center() + vec2(42., 9.),
             Align2::LEFT_CENTER,
             &t.sub,
@@ -2297,23 +2317,27 @@ impl LinuxApp {
                         _ => "folder",
                     };
                     self.icon(ui, icon_key, rect.left_center() + vec2(20., 0.), 17., MUTED);
-                    ui.painter().text(
+                    let trash_rect =
+                        egui::Rect::from_center_size(rect.right_center() - vec2(42., 0.), vec2(68., 28.));
+                    let open_rect = trash_rect.translate(vec2(-74., 0.));
+                    let text_painter = ui.painter().with_clip_rect(egui::Rect::from_min_max(
+                        rect.min,
+                        pos2(open_rect.left() - 8., rect.max.y),
+                    ));
+                    text_painter.text(
                         rect.left_center() + vec2(38., -8.),
                         Align2::LEFT_CENTER,
                         &e.name,
                         FontId::proportional(13.),
                         TEXT,
                     );
-                    ui.painter().text(
+                    text_painter.text(
                         rect.left_center() + vec2(38., 9.),
                         Align2::LEFT_CENTER,
                         format!("{} · {} · {}", e.kind, size_label(e.size), date_label(e.modified)),
                         FontId::proportional(11.),
                         MUTED,
                     );
-                    let trash_rect =
-                        egui::Rect::from_center_size(rect.right_center() - vec2(42., 0.), vec2(68., 28.));
-                    let open_rect = trash_rect.translate(vec2(-74., 0.));
                     if ui
                         .put(open_rect, Button::new(tr(en, "Ukázat", "Show")))
                         .clicked()
@@ -3078,6 +3102,15 @@ mod tests {
         assert!(mega_formats("mp4").starts_with("mp4"));
         assert!(mega_formats("png").starts_with("png"));
         assert_eq!(size_label(1500), "1.5 KB");
+    }
+
+    #[test]
+    fn scroll_bars_reserve_a_gutter() {
+        let ctx = Context::default();
+        setup(&ctx);
+        let scroll = ctx.style().spacing.scroll;
+        assert!(scroll.floating_allocated_width >= scroll.bar_width);
+        assert!(scroll.floating_allocated_width >= 10.0);
     }
 
     #[test]
