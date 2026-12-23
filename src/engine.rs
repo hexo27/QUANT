@@ -299,6 +299,18 @@ pub fn dependencies() -> std::collections::BTreeMap<&'static str, Vec<&'static s
             },
         );
     }
+    #[cfg(not(windows))]
+    {
+        let mut needed = if node_bundled() {
+            Vec::new()
+        } else {
+            vec!["Node.js"]
+        };
+        if !on_path("tesseract") {
+            needed.push("Tesseract OCR");
+        }
+        missing.insert("translate", needed);
+    }
     missing
 }
 pub fn media_url(job: &Job) -> Result<String> {

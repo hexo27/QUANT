@@ -87,14 +87,14 @@ Save any clips you want to keep, then select **Update now** when prompted. QUANT
 
 ## Linux preview
 
-A native Linux build is in progress. It shares the tool catalog, conversion engine and library with the Windows app and runs **83 of the 99 tools** (media conversion, online downloads, text and colour tools, QR codes, duplicate finder, Auto Sorter, Disk map, Restore, Phone transfer, File link, Virtual Camera, Universal Clipboard, Record Voice and the library). Screen recording, WASAPI mixing, the remaining phone-bridge devices, OCR and Windows system tools are still Windows-only.
+A native Linux build is in progress. It shares the tool catalog, conversion engine and library with the Windows app and runs **84 of the 99 tools** (media conversion, online downloads, text and colour tools, QR codes, duplicate finder, Auto Sorter, Disk map, Restore, Phone transfer, File link, Virtual Camera, Universal Clipboard, Record Voice, Live Translator and the library). Screen recording, WASAPI mixing, the remaining phone-bridge devices, Live OCR and Windows system tools are still Windows-only.
 
 ```sh
 cargo build --release --bin QUANT
 ./target/release/QUANT
 ```
 
-See the [Linux guide](docs/linux.md) for runtime tools (`ffmpeg`, `yt-dlp`, Node.js, PhotoRec/testdisk, ONNX Runtime), build requirements (including ALSA headers for recording), CLI flags and the full list of available tools.
+See the [Linux guide](docs/linux.md) for runtime tools (`ffmpeg`, `yt-dlp`, Node.js, PhotoRec/testdisk, Tesseract OCR, ONNX Runtime), build requirements (including ALSA headers for recording), CLI flags and the full list of available tools.
 
 ## Source code
 

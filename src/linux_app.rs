@@ -41,6 +41,8 @@ mod restore;
 mod share;
 #[path = "linux/sorter.rs"]
 mod sorter;
+#[path = "linux/vision.rs"]
+mod vision;
 
 const BG: Color32 = Color32::from_rgb(11, 11, 14);
 const PANEL: Color32 = Color32::from_rgb(19, 19, 22);
@@ -172,7 +174,8 @@ fn catalog(en: bool) -> Vec<Tool> {
 fn supported(t: &Tool) -> bool {
     match t.kind.as_str() {
         "file" | "url" | "quick" | "studio" | "finder" | "text" | "duplicate" | "phone"
-        | "share" | "sorter" | "disk" | "narration" | "wificam" | "clipboard" | "restore" => true,
+        | "share" | "sorter" | "disk" | "narration" | "wificam" | "clipboard" | "restore"
+        | "translate" => true,
         _ => false,
     }
 }
@@ -197,11 +200,7 @@ fn unsupported_reason(kind: &str, en: bool) -> String {
             "mobilní přenos a virtuální zařízení zatím nejsou portované",
             "phone bridge and virtual devices are not ported yet",
         ),
-        "ocr" | "translate" => tr(
-            en,
-            "vyžaduje Windows OCR a překladové služby",
-            "needs Windows OCR and translation services",
-        ),
+        "ocr" => tr(en, "vyžaduje Windows OCR", "needs Windows OCR"),
         "clicker" => tr(
             en,
             "vyžaduje Windows vstupní API",
@@ -778,6 +777,7 @@ struct LinuxApp {
     narration: narration::Panel,
     sorter: sorter::Panel,
     disk: disk::Panel,
+    vision: vision::Panel,
 }
 
 impl LinuxApp {
@@ -822,6 +822,7 @@ impl LinuxApp {
             narration: narration::Panel::default(),
             sorter: sorter::Panel::default(),
             disk: disk::Panel::default(),
+            vision: vision::Panel::default(),
         }
     }
 
@@ -1162,7 +1163,13 @@ impl LinuxApp {
                         LINE
                     };
                     let p = ui.painter();
-                    p.rect(rect, 7, bg, Stroke::new(1.0_f32, border), StrokeKind::Inside);
+                    p.rect(
+                        rect,
+                        7,
+                        bg,
+                        Stroke::new(1.0_f32, border),
+                        StrokeKind::Inside,
+                    );
                     let key_icon = format!("{key}video");
                     if let Some(tex) = icons.get(&key_icon) {
                         p.image(
@@ -1363,6 +1370,7 @@ impl LinuxApp {
                 self.sorter.ui(ui, en, &mut self.p.sorter);
             }
             "disk" => self.disk.ui(ui, en),
+            "translate" => self.vision.ui(ui, en, &self.p.folder),
             _ => {}
         }
         self.results(ui);
@@ -3066,6 +3074,7 @@ impl LinuxApp {
         self.phone.idle();
         self.connect.idle();
         self.narration.idle();
+        self.vision.idle();
     }
 
     fn persist(&mut self) {
@@ -3485,6 +3494,7 @@ mod tests {
             "wificam",
             "clipboard",
             "restore",
+            "translate",
         ] {
             let i = app.items.iter().position(|t| t.id == id).unwrap();
             app.select_tool(i);
@@ -3567,18 +3577,19 @@ mod tests {
             "wificam",
             "clipboard",
             "restore",
+            "translate",
         ] {
             let tool = en.iter().find(|t| t.id == id).unwrap();
             assert!(supported(tool), "{id} must be supported on Linux");
         }
         let available = en.iter().filter(|t| supported(t)).count();
-        assert_eq!(available, 83);
+        assert_eq!(available, 84);
         let missing: Vec<&str> = en
             .iter()
             .filter(|t| !supported(t))
             .map(|t| t.id.as_str())
             .collect();
-        assert_eq!(missing.len(), 16);
+        assert_eq!(missing.len(), 15);
         for id in [
             "capture",
             "clipping",

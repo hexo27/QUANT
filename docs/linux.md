@@ -5,7 +5,7 @@ engine, library and duplicate finder with the Windows application. It has its
 own native egui front-end in `src/linux_app.rs`; the original Windows
 application stays in `src/win.rs` and is compiled only on Windows.
 
-**83 of the 99 tools work on Linux today.** The other 16 stay listed in the
+**84 of the 99 tools work on Linux today.** The other 15 stay listed in the
 catalog with their description and are marked **Windows** so both builds show
 the same tools.
 
@@ -48,6 +48,7 @@ names automatically.
 | `yt-dlp` | online media downloads | distro package or `tools/yt-dlp` |
 | `node` | JS runtime for yt-dlp, File link relay uploads, Virtual Camera/Universal Clipboard and helper scripts | distro package or `tools/node` |
 | `photorec` | Restore (deleted file recovery) | distro package `testdisk` (provides `photorec`), or copy it into `tools/photorec`; raw device access is requested through `pkexec` |
+| `tesseract` | Live Translator OCR | distro package `tesseract` plus language data (e.g. `tesseract-data-eng`, `tesseract-data-ces` on Arch; `tesseract-ocr`, `tesseract-ocr-eng`, `tesseract-ocr-ces` on Debian/Ubuntu), or `tools/tesseract` |
 | `libonnxruntime.so` | Remove background, Voice Split | official [ONNX Runtime](https://github.com/microsoft/onnxruntime/releases) Linux x64 build (1.20.1 tested), copy to `tools/libonnxruntime.so` |
 | `u2netp.onnx` | Remove background | from the QUANT release archive or the [rembg](https://github.com/danielgatis/rembg/releases) `u2netp.onnx`, copy to `tools/u2netp.onnx` |
 
@@ -82,13 +83,13 @@ QUANT --run duplicate ~/Pictures
 Results are saved to the output folder (`~/QUANT` by default), sorted into the
 same `Videos`, `Images`, `Audio`, … subfolders as on Windows.
 
-## Available tools (83)
+## Available tools (84)
 
 | Kind | Count | Tools |
 | --- | --- | --- |
 | File conversions and media tools | 36 | Mega Converter, Video frame, Audio volume, Rotate image, Video to GIF, Mute video, Remove background, Convert image, Compress video, Extract audio, Resize image, Video speed, Frame rate, Video size, Rotate video, Video crop, Loop video, Convert to MP4, Normalize audio, Reduce noise, Mono audio, Audio speed, Bass boost, Fade in, Shorten pauses, Crop image, Photo filters, Blur image, JPEG compression, Pixelate, Sharpen, Round avatar, White border, Fit, Voice Split, Reframe |
 | Online media | 16 | YouTube, TikTok, Twitch, Kick, Instagram, Streamable, Dailymotion and X (Twitter) → MP4 / MP3 |
-| Text and developer tools | 15 | Word count, Letter case, Clean lines, JSON formatter, Base64, URL encoding, Password maker, UUID generator, Color picker, Unix time, Data size, Percentages, Stopwatch, Countdown, Random picker |
+| Text and developer tools | 16 | Word count, Letter case, Clean lines, JSON formatter, Base64, URL encoding, Password maker, UUID generator, Color picker, Unix time, Data size, Percentages, Stopwatch, Countdown, Random picker, Live Translator |
 | Photos and colour | 7 | Color Finder, Photo palette, Image info, Color contrast, Color shades, Gradient maker, Create QR code |
 | Files | 4 | Duplicate (identical files and similar photos), Auto Sorter, Disk map, Restore |
 | Phone & sharing | 4 | Phone transfer, File link, Virtual Camera, Universal Clipboard |
@@ -119,6 +120,16 @@ them to the freedesktop trash.
   refuses a destination on the same mounted filesystem as the source, and
   launches `photorec` through `pkexec` (or directly when already root).
   Results are written to `recup_dir.*` in the selected destination folder.
+- **Live Translator** has Screen, Reply and Image modes with the same language
+  pairs, optional response pairing, and Google consent flow as Windows. Screen
+  capture uses the freedesktop `org.freedesktop.portal.Screenshot` portal
+  (non-interactive full-screen capture; requires a running
+  `xdg-desktop-portal`), OCR uses `tesseract` with the selected source
+  language, and translation uses the bundled Node helper `ui/translate.cjs`.
+  Images stay on the PC; only recognized text is sent to Google after consent.
+  Live mode refreshes the selected region roughly every 650 ms and shows the
+  translated text in QUANT (there is no floating overlay above other windows
+  yet).
 - **Record Voice** captures through ALSA/`cpal` with the same DSP chain as
   Windows (gain, low-cut, RNNoise noise suppression, leveler, limiter, 5-second
   auto-tune) and writes 48 kHz WAV files. No external recorder or `ffmpeg`
@@ -132,7 +143,7 @@ them to the freedesktop trash.
   ancestors. The root chooser shows mounted filesystems with free-space bars
   from `statvfs`.
 
-## Windows-only tools (16)
+## Windows-only tools (15)
 
 | Area | Tools |
 | --- | --- |
@@ -140,7 +151,7 @@ them to the freedesktop trash.
 | Display | Display colour |
 | Audio | App mixer, Microphone, AI Voice Changer |
 | Phone & sharing | Virtual Microphone, Remote Touchpad, Virtual Display, Wi-Fi Speaker |
-| Screen reading | Live OCR, Live Translator |
+| Screen reading | Live OCR |
 | Files & automation | Uninstaller, Limiter, Auto clicker |
 
 These depend on Windows APIs (Windows Graphics Capture, Media Foundation,
@@ -149,8 +160,8 @@ They are planned as separate Linux back-ends:
 
 - screen capture: PipeWire/XDG Desktop Portal + FFmpeg or GStreamer
 - audio mixing and virtual devices: PipeWire or PulseAudio mixing and capture
-- OCR/translation: Tesseract (or a similar local engine) and the existing
-  translation helper scripts
+- live OCR: Tesseract (or a similar local engine) plus regional screen capture
+  for Live OCR
 - phone bridge: `ui/bridge.cjs` already powers Virtual Camera and Universal
   Clipboard; the remaining phone tools need audio loopback (Virtual Microphone,
   Wi-Fi Speaker), input injection (Remote Touchpad) and screen capture (Virtual
@@ -184,6 +195,8 @@ They are planned as separate Linux back-ends:
   and `mobile-key.pem` (optional; temporary certificate generated otherwise).
 - Restore uses `photorec` from `testdisk` and `pkexec`; recovered files are
   written to the chosen destination folder's `recup_dir.*`.
+- Live Translator uses the desktop Screenshot portal (`xdg-desktop-portal`),
+  `tesseract` with installed language packs, and `node` for translation.
 
 ## Source layout changes
 
@@ -192,11 +205,11 @@ They are planned as separate Linux back-ends:
 | `src/main.rs` | Small cross-platform entry point, picks `win` or `linux_app` |
 | `src/win.rs` | Unchanged Windows application module tree (compiled with `cfg(windows)`) |
 | `src/linux_app.rs` | Linux egui front-end, CLI helpers and UI tests |
-| `src/linux/*.rs` | Linux-only tool modules (phone, share, connect, restore, narration, sorter, disk) included by `linux_app.rs` |
+| `src/linux/*.rs` | Linux-only tool modules (phone, share, connect, restore, vision, narration, sorter, disk) included by `linux_app.rs` |
 | `src/lib.rs` and its modules | Shared engine (`engine.rs`, `extras.rs`, `mega.rs`, `pictures.rs`, `split.rs`, `workshop.rs`, `system.rs`) |
 | `src/system.rs` | Platform modules: Windows Registry/Shell APIs, Linux freedesktop implementations |
 | `build.rs` | C++/WinRT capture and Windows libraries are compiled only on Windows |
-| `Cargo.toml` | Windows-only dependencies moved to `target.'cfg(windows)'`; Linux windowing/portal features enabled; non-Windows `cpal`/`libc` for audio capture and filesystem stats; shared `rcgen` for the mobile bridge |
+| `Cargo.toml` | Windows-only dependencies moved to `target.'cfg(windows)'`; Linux windowing/portal features enabled; non-Windows `cpal`/`libc` for audio capture and filesystem stats, `zbus` for the desktop screenshot portal; shared `rcgen` for the mobile bridge |
 
 The Windows application keeps its original module tree, commands and behavior:
 `cargo check --all-targets`, `sestavit.ps1` and the existing Windows tests
