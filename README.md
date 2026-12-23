@@ -87,7 +87,7 @@ Save any clips you want to keep, then select **Update now** when prompted. QUANT
 
 ## Linux preview
 
-A native Linux build is in progress. It shares the tool catalog, conversion engine and library with the Windows app and runs **84 of the 99 tools** (media conversion, online downloads, text and colour tools, QR codes, duplicate finder, Auto Sorter, Disk map, Restore, Phone transfer, File link, Virtual Camera, Universal Clipboard, Record Voice, Live Translator and the library). Screen recording, WASAPI mixing, the remaining phone-bridge devices, Live OCR and Windows system tools are still Windows-only.
+A native Linux build is in progress. It shares the tool catalog, conversion engine and library with the Windows app and runs **85 of the 99 tools** (media conversion, online downloads, text and colour tools, QR codes, duplicate finder, Auto Sorter, Disk map, Restore, Phone transfer, File link, Virtual Camera, Universal Clipboard, Record Voice, Live OCR, Live Translator and the library). Screen recording, WASAPI mixing, the remaining phone-bridge devices and Windows system tools are still Windows-only.
 
 ```sh
 cargo build --release --bin QUANT

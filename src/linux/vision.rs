@@ -1,5 +1,5 @@
-//! Live Translator: translate typed text and OCR text from screenshots or a
-//! selected screen region.
+//! Live Translator and Live OCR: read text from screenshots or a selected
+//! screen region, copy it to the clipboard, and optionally translate it.
 //!
 //! Screen capture uses the freedesktop Screenshot portal, OCR uses Tesseract,
 //! and translation uses the same local Node helper as the Windows app.
@@ -640,6 +640,10 @@ impl Still {
             view: View::default(),
         }
     }
+
+    fn crop(&self) -> image::RgbImage {
+        crop_uv(&self.img, self.uv)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -881,6 +885,7 @@ pub struct Reading {
     pub detected: String,
     pub count: usize,
     pub shortened: bool,
+    pub copied: bool,
 }
 
 struct Reader {
@@ -914,6 +919,7 @@ impl Reader {
         uv: egui::Rect,
         live: bool,
         pair: Option<Languages>,
+        ocr_lang: String,
         en: bool,
     ) -> Self {
         let active = Arc::new(AtomicBool::new(true));
@@ -922,6 +928,7 @@ impl Reader {
         let slot = latest.clone();
         thread::spawn(move || {
             let mut previous = String::new();
+            let mut copied = false;
             let mut result = translator_result();
             let mut last_source = String::new();
             let mut last_translation = Instant::now() - Duration::from_secs(2);
@@ -948,11 +955,11 @@ impl Reader {
                         crop_uv(&full, uv)
                     };
                     if last_image.as_ref() != Some(&img) {
-                        last_source = recognize(
-                            &img,
-                            pair.as_ref().map(|p| p.source.as_str()).unwrap_or("auto"),
-                            en,
-                        )?;
+                        let source_lang = pair
+                            .as_ref()
+                            .map(|p| p.source.as_str())
+                            .unwrap_or(ocr_lang.as_str());
+                        last_source = recognize(&img, source_lang, en)?;
                     }
                     let (source, shortened) = if pair.is_some() {
                         tail(last_source.trim(), 1200)
@@ -962,7 +969,7 @@ impl Reader {
                     if !flag.load(SeqCst) {
                         return Err("Stopped".into());
                     }
-                    if source != previous {
+                    if source != previous || (pair.is_none() && !copied && !source.is_empty()) {
                         if let Some(pair) = &pair {
                             if !live
                                 || last_translation.elapsed() >= Duration::from_millis(1100)
@@ -973,10 +980,10 @@ impl Reader {
                                 previous = source.into();
                             }
                         } else {
-                            if !source.is_empty() {
-                                let _ = arboard::Clipboard::new()
-                                    .and_then(|mut c| c.set_text(source.to_owned()));
-                            }
+                            copied = !source.is_empty()
+                                && arboard::Clipboard::new()
+                                    .and_then(|mut c| c.set_text(source.to_owned()))
+                                    .is_ok();
                             previous = source.into();
                         }
                     }
@@ -1002,6 +1009,7 @@ impl Reader {
                         detected: result.lang.clone(),
                         count: counter,
                         shortened,
+                        copied,
                     })
                 })();
                 if !flag.load(SeqCst) {
@@ -1053,9 +1061,14 @@ pub struct Panel {
     result: String,
     preview: Option<TextureHandle>,
     shown: bool,
+    ocr_lang: String,
 }
 
 impl Panel {
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
     pub fn idle(&mut self) {
         if !self.shown {
             self.pause();
@@ -1082,7 +1095,7 @@ impl Panel {
         self.job.as_ref().is_some_and(|job| job.live)
     }
 
-    fn receive(&mut self, ctx: &Context, en: bool) {
+    fn receive(&mut self, ctx: &Context, en: bool, translate: bool) {
         let t = |a: &'static str, b: &'static str| tr(en, a, b);
         let Some(job) = self.job.as_ref() else { return };
         let Some(result) = job.poll() else { return };
@@ -1118,8 +1131,12 @@ impl Panel {
                     t("Bez textu", "No text detected")
                 } else if data.shortened {
                     t("Posledních 1 200 znaků", "Last 1,200 characters")
-                } else {
+                } else if translate {
                     t("Překlad", "Translation")
+                } else if data.copied {
+                    t("Zkopírováno", "Copied")
+                } else {
+                    t("Schránka je obsazená", "Clipboard busy")
                 };
                 self.message = if live {
                     format!("{}  ·  #{}  ·  {label}", t("Živě", "Live"), data.count)
@@ -1130,30 +1147,48 @@ impl Panel {
         }
     }
 
-    pub fn ui(&mut self, ui: &mut Ui, en: bool, folder: &Path) {
+    pub fn ui(&mut self, ui: &mut Ui, en: bool, folder: &Path, translate: bool) {
         let t = |cs: &'static str, eng: &'static str| tr(en, cs, eng);
         let ctx = ui.ctx().clone();
         let width = ui.available_width();
         self.shown = true;
-        self.receive(&ctx, en);
+        if self.ocr_lang.is_empty() {
+            self.ocr_lang = "auto".into();
+        }
+        if !translate && self.mode == 1 {
+            self.mode = 0;
+            self.job = None;
+            self.clear();
+        }
+        self.receive(&ctx, en, translate);
 
         let before_mode = self.mode;
-        ui.horizontal(|ui| {
-            for (i, label) in [
-                t("Obrazovka", "Screen"),
-                t("Odpověď", "Reply"),
-                t("Snímek", "Image"),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                if ui.selectable_label(self.mode == i, label).clicked() {
-                    self.mode = i;
+        if translate {
+            ui.horizontal(|ui| {
+                for (i, label) in [
+                    t("Obrazovka", "Screen"),
+                    t("Odpověď", "Reply"),
+                    t("Snímek", "Image"),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    if ui.selectable_label(self.mode == i, label).clicked() {
+                        self.mode = i;
+                    }
                 }
-            }
-        });
+            });
+        } else {
+            ui.horizontal(|ui| {
+                for (i, label) in [(0, t("Obrazovka", "Screen")), (2, t("Snímek", "Image"))] {
+                    if ui.selectable_label(self.mode == i, label).clicked() {
+                        self.mode = i;
+                    }
+                }
+            });
+        }
         if before_mode != self.mode {
-            if self.mode == 1 {
+            if translate && self.mode == 1 {
                 let reply = self.pair.reply(&self.detected);
                 if self.last_reply.as_ref() != Some(&reply) {
                     self.writer.set_reply(reply.clone());
@@ -1189,7 +1224,10 @@ impl Panel {
         } else {
             self.still.is_some()
         };
-        if !self.agreed || (!self.live() && self.job.is_none() && (!selected || self.mode == 1)) {
+        if translate
+            && (!self.agreed
+                || (!self.live() && self.job.is_none() && (!selected || self.mode == 1)))
+        {
             if ui
                 .checkbox(
                     &mut self.agreed,
@@ -1215,7 +1253,7 @@ impl Panel {
             }
         }
 
-        if self.mode == 1 {
+        if translate && self.mode == 1 {
             self.writer.ui(ui, en, self.agreed);
             if self.live() && !self.result.is_empty() {
                 ui.separator();
@@ -1225,11 +1263,30 @@ impl Panel {
         }
 
         if !self.live() {
-            let old_pair = self.pair.clone();
-            languages_ui(ui, en, &mut self.pair, "translator");
-            if old_pair != self.pair {
-                self.clear();
-                self.job = None;
+            if translate {
+                let old_pair = self.pair.clone();
+                languages_ui(ui, en, &mut self.pair, "translator");
+                if old_pair != self.pair {
+                    self.clear();
+                    self.job = None;
+                }
+            } else {
+                let old_lang = self.ocr_lang.clone();
+                let choices = Languages::choices(en);
+                ui.horizontal(|ui| {
+                    ui.label(t("Jazyk OCR", "OCR language"));
+                    language_combo(
+                        ui,
+                        "ocr-lang",
+                        &mut self.ocr_lang,
+                        &choices,
+                        (width - 130.).max(120.),
+                    );
+                });
+                if old_lang != self.ocr_lang {
+                    self.clear();
+                    self.job = None;
+                }
             }
 
             if file_mode && self.job.is_none() {
@@ -1336,10 +1393,17 @@ impl Panel {
                 }
                 ui.colored_label(
                     MUTED,
-                    t(
-                        "Tažením označ text. Živý překlad běží, dokud ho nezastavíš.",
-                        "Drag over text in the preview. Live translation runs until you stop it.",
-                    ),
+                    if translate {
+                        t(
+                            "Tažením označ text. Živý překlad běží, dokud ho nezastavíš.",
+                            "Drag over text in the preview. Live translation runs until you stop it.",
+                        )
+                    } else {
+                        t(
+                            "Tažením označ text. Živé OCR průběžně kopíruje změny do schránky.",
+                            "Drag over text in the preview. Live OCR copies changes to the clipboard.",
+                        )
+                    },
                 );
             }
 
@@ -1360,10 +1424,13 @@ impl Panel {
                 }
                 let r = ui.allocate_space(vec2(width, 34.)).1;
                 let third = (width + 6.) / 3.;
-                let cell = |i: f32| {
-                    egui::Rect::from_min_size(r.min + vec2(i * third, 0.), vec2(third - 6., 34.))
+                let cell = |i: f32, n: f32| {
+                    egui::Rect::from_min_size(
+                        r.min + vec2(i * third, 0.),
+                        vec2(third * n - 6., 34.),
+                    )
                 };
-                if toolbar_button(ui, cell(0.), t("Nový", "New"), false) {
+                if toolbar_button(ui, cell(0., 1.), t("Nový", "New"), false) {
                     self.job = None;
                     self.clear();
                     if file_mode {
@@ -1373,18 +1440,24 @@ impl Panel {
                     }
                     return;
                 }
-                let allowed = self.agreed && self.job.is_none();
+                let allowed = (!translate || self.agreed) && self.job.is_none();
                 let (single, live) = ui
                     .add_enabled_ui(allowed, |ui| {
-                        let live =
-                            !file_mode && toolbar_button(ui, cell(1.), t("Živě", "Live"), false);
+                        let live = !file_mode
+                            && toolbar_button(ui, cell(1., 1.), t("Živě", "Live"), false);
                         let single = toolbar_button(
                             ui,
-                            if file_mode { cell(1.) } else { cell(2.) },
+                            if file_mode {
+                                cell(1., 2.)
+                            } else {
+                                cell(2., 1.)
+                            },
                             if self.job.is_some() {
                                 "…"
-                            } else {
+                            } else if translate {
                                 t("Přeložit", "Translate")
+                            } else {
+                                "OCR"
                             },
                             true,
                         );
@@ -1392,17 +1465,43 @@ impl Panel {
                     })
                     .inner;
                 if allowed && (live || single) {
+                    let pair = translate.then(|| self.pair.clone());
                     self.job = Some(Reader::start(
                         ctx.clone(),
                         still.img.clone(),
                         still.uv,
                         live,
-                        Some(self.pair.clone()),
+                        pair,
+                        self.ocr_lang.clone(),
                         en,
                     ));
                     self.clear();
                     ctx.request_repaint();
                     return;
+                }
+                if !translate
+                    && ui
+                        .button(t("Uložit výřez PNG", "Save crop as PNG"))
+                        .clicked()
+                {
+                    let images = folder.join("Images");
+                    let target = images.join(format!(
+                        "QUANT OCR {}.png",
+                        chrono::Local::now().format("%Y-%m-%d %H-%M-%S-%f")
+                    ));
+                    let saved = fs::create_dir_all(&images)
+                        .map_err(err)
+                        .and_then(|_| still.crop().save(&target).map_err(err));
+                    match saved {
+                        Ok(()) => {
+                            self.failed = false;
+                            self.message = t("Uloženo do knihovny", "Saved to library").into();
+                        }
+                        Err(e) => {
+                            self.failed = true;
+                            self.message = e;
+                        }
+                    }
                 }
                 if self.source.is_empty() {
                     ui.colored_label(
@@ -1421,16 +1520,21 @@ impl Panel {
         if !self.live() && !self.message.is_empty() {
             ui.colored_label(if self.failed { RED } else { ACCENT }, &self.message);
         }
-        if !self.result.is_empty() {
+        let output = if translate {
+            &self.result
+        } else {
+            &self.source
+        };
+        if !output.is_empty() {
             if ui
                 .add(Button::new(t("Kopírovat výsledek", "Copy result")))
                 .clicked()
             {
-                ctx.copy_text(self.result.clone());
+                ctx.copy_text(output.clone());
             }
-            ui.add(Label::new(&self.result).wrap().selectable(true));
+            ui.add(Label::new(output).wrap().selectable(true));
         }
-        if !self.source.is_empty() {
+        if translate && !self.source.is_empty() {
             ui.collapsing(t("Původní text", "Original text"), |ui| {
                 ui.add(Label::new(&self.source).wrap().selectable(true));
             });
@@ -1438,7 +1542,6 @@ impl Panel {
         if self.job.is_some() {
             ctx.request_repaint_after(Duration::from_millis(150));
         }
-        let _ = folder;
     }
 }
 
@@ -1511,6 +1614,46 @@ mod tests {
         let img = load_file(&path).unwrap();
         let text = recognize(&img, "en", true).unwrap();
         assert!(text.contains("QUANT") || text.contains("YouTube"), "{text}");
+    }
+
+    #[test]
+    fn ocr_reader_extracts_text_when_tesseract_available() {
+        let binary = engine::tool("tesseract.exe");
+        if Command::new(&binary)
+            .arg("--version")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_err()
+        {
+            return;
+        }
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/tools/ytvideo.png");
+        let img = load_file(&path).unwrap();
+        let ctx = Context::default();
+        let reader = Reader::start(
+            ctx,
+            img,
+            egui::Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)),
+            false,
+            None,
+            "en".into(),
+            true,
+        );
+        let start = Instant::now();
+        loop {
+            if let Some(result) = reader.poll() {
+                let reading = result.unwrap();
+                assert!(
+                    reading.source.contains("QUANT") || reading.source.contains("YouTube"),
+                    "{}",
+                    reading.source
+                );
+                break;
+            }
+            assert!(start.elapsed() < Duration::from_secs(10));
+            thread::sleep(Duration::from_millis(20));
+        }
     }
 
     #[test]

@@ -175,7 +175,7 @@ fn supported(t: &Tool) -> bool {
     match t.kind.as_str() {
         "file" | "url" | "quick" | "studio" | "finder" | "text" | "duplicate" | "phone"
         | "share" | "sorter" | "disk" | "narration" | "wificam" | "clipboard" | "restore"
-        | "translate" => true,
+        | "translate" | "ocr" => true,
         _ => false,
     }
 }
@@ -200,7 +200,6 @@ fn unsupported_reason(kind: &str, en: bool) -> String {
             "mobilní přenos a virtuální zařízení zatím nejsou portované",
             "phone bridge and virtual devices are not ported yet",
         ),
-        "ocr" => tr(en, "vyžaduje Windows OCR", "needs Windows OCR"),
         "clicker" => tr(
             en,
             "vyžaduje Windows vstupní API",
@@ -843,6 +842,9 @@ impl LinuxApp {
         let Some(t) = self.items.get(i).cloned() else {
             return;
         };
+        if self.selected_id != t.id {
+            self.vision.reset();
+        }
         self.selected = Some(i);
         self.selected_id = t.id.clone();
         self.note_option(&t);
@@ -1370,7 +1372,10 @@ impl LinuxApp {
                 self.sorter.ui(ui, en, &mut self.p.sorter);
             }
             "disk" => self.disk.ui(ui, en),
-            "translate" => self.vision.ui(ui, en, &self.p.folder),
+            "ocr" | "translate" => {
+                self.vision
+                    .ui(ui, en, &self.p.folder, t.kind == "translate");
+            }
             _ => {}
         }
         self.results(ui);
@@ -3495,6 +3500,7 @@ mod tests {
             "clipboard",
             "restore",
             "translate",
+            "ocr",
         ] {
             let i = app.items.iter().position(|t| t.id == id).unwrap();
             app.select_tool(i);
@@ -3578,25 +3584,25 @@ mod tests {
             "clipboard",
             "restore",
             "translate",
+            "ocr",
         ] {
             let tool = en.iter().find(|t| t.id == id).unwrap();
             assert!(supported(tool), "{id} must be supported on Linux");
         }
         let available = en.iter().filter(|t| supported(t)).count();
-        assert_eq!(available, 84);
+        assert_eq!(available, 85);
         let missing: Vec<&str> = en
             .iter()
             .filter(|t| !supported(t))
             .map(|t| t.id.as_str())
             .collect();
-        assert_eq!(missing.len(), 15);
+        assert_eq!(missing.len(), 14);
         for id in [
             "capture",
             "clipping",
             "screenshot",
             "mixer",
             "voice",
-            "ocr",
             "uninstall",
         ] {
             assert!(missing.contains(&id), "{id} should stay Windows-only");

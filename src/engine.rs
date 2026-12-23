@@ -301,15 +301,19 @@ pub fn dependencies() -> std::collections::BTreeMap<&'static str, Vec<&'static s
     }
     #[cfg(not(windows))]
     {
+        let tesseract = if on_path("tesseract") {
+            Vec::new()
+        } else {
+            vec!["Tesseract OCR"]
+        };
         let mut needed = if node_bundled() {
             Vec::new()
         } else {
             vec!["Node.js"]
         };
-        if !on_path("tesseract") {
-            needed.push("Tesseract OCR");
-        }
+        needed.extend(tesseract.iter().copied());
         missing.insert("translate", needed);
+        missing.insert("ocr", tesseract);
     }
     missing
 }
