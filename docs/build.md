@@ -1,5 +1,7 @@
 # Build QUANT on Windows x64
 
+For the Linux build see [linux.md](linux.md).
+
 Install stable Rust with the MSVC toolchain, Visual Studio Build Tools with **Desktop development with C++**, and the Windows SDK. Use PowerShell from the project root. The GitHub repository contains the app, UI, native code, tests, and packaging scripts.
 
 ## Compile from source

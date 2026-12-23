@@ -27,8 +27,17 @@ pub fn read(path: &Path) -> Result<DynamicImage> {
 pub(crate) fn session(model: &Path) -> Result<Session> {
     let mut dll = crate::engine::tool("onnxruntime.dll");
     if !dll.is_absolute() {
-        dll = Path::new(&std::env::var_os("SystemRoot").ok_or("Chybí složka Windows.")?)
+        #[cfg(windows)]
+        {
+            dll = std::path::Path::new(
+                &std::env::var_os("SystemRoot").ok_or("Chybí složka Windows.")?,
+            )
             .join("System32/onnxruntime.dll");
+        }
+        #[cfg(not(windows))]
+        {
+            dll = std::path::PathBuf::from("libonnxruntime.so");
+        }
     }
     static ENV: std::sync::OnceLock<Result<ort::environment::Environment>> =
         std::sync::OnceLock::new();

@@ -24,6 +24,17 @@ const FILES: [(&str, &str); 2] = [
         "53A96A0D1520B45B8F3CC53262E3725DEFB686FC3A17490932F050721F4583F1",
     ),
 ];
+fn system_curl_tar() -> Result<(PathBuf, PathBuf)> {
+    #[cfg(windows)]
+    {
+        let sys = PathBuf::from(std::env::var_os("SystemRoot").ok_or("Windows")?).join("System32");
+        Ok((sys.join("curl.exe"), sys.join("tar.exe")))
+    }
+    #[cfg(not(windows))]
+    {
+        Ok((PathBuf::from("curl"), PathBuf::from("tar")))
+    }
+}
 fn valid(dir: &Path) -> bool {
     FILES.iter().all(|(name, digest)| {
         fs::read(dir.join(name))
@@ -38,15 +49,15 @@ fn models(cache: &Path, cancel: &AtomicBool) -> Result<PathBuf> {
     fs::create_dir_all(cache).map_err(err)?;
     let tmp = tempfile::tempdir_in(cache).map_err(err)?;
     let dir = tmp.path();
-    let sys = PathBuf::from(std::env::var_os("SystemRoot").ok_or("Windows")?).join("System32");
-    let mut get = Command::new(sys.join("curl.exe"));
+    let (curl, tar) = system_curl_tar()?;
+    let mut get = Command::new(curl);
     get.current_dir(dir).args(["-q","--fail","--silent","--show-error","--location","--proto","=https","--max-time","300","--retry","2","-o","split.tar.bz2",&format!("https://github.com/k2-fsa/sherpa-onnx/releases/download/source-separation-models/{MODEL}.tar.bz2")]);
     run(get, dir, cancel)?;
     let hash = Sha256::digest(fs::read(dir.join("split.tar.bz2")).map_err(err)?);
     if format!("{hash:X}") != "C5DC8EDFA08CC9A6D82670FCCA15CFE671E446385E1A28C9DA8C1816D238EA17" {
         return Err("Spleeter SHA-256".into());
     }
-    let mut extract = Command::new(sys.join("tar.exe"));
+    let mut extract = Command::new(tar);
     extract.current_dir(dir).args(["-xf", "split.tar.bz2"]);
     run(extract, dir, cancel)?;
     let tmp_model = dir.join(MODEL);

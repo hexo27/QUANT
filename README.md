@@ -85,6 +85,17 @@ Save any clips you want to keep, then select **Update now** when prompted. QUANT
 
 </details>
 
+## Linux preview
+
+A native Linux build is in progress. It shares the tool catalog, conversion engine and library with the Windows app and runs **75 of the 99 tools** (media conversion, online downloads, text and colour tools, QR codes, duplicate finder and the library). Screen recording, WASAPI audio, phone sharing, OCR, sorter and disk tools are still Windows-only.
+
+```sh
+cargo build --release --bin QUANT
+./target/release/QUANT
+```
+
+See the [Linux guide](docs/linux.md) for runtime tools (`ffmpeg`, `yt-dlp`, ONNX Runtime), CLI flags and the full list of available tools.
+
 ## Source code
 
 QUANT is open source under the [MIT license](LICENSE). Download the [source ZIP](https://github.com/noqter/QUANT/archive/refs/heads/main.zip) or clone the repository.

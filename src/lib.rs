@@ -267,6 +267,7 @@ mod tests {
             )
         }
     }
+    #[cfg(windows)]
     #[test]
     fn bundled_tools_are_preferred() {
         for name in [

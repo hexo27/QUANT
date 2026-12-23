@@ -338,10 +338,21 @@ fn fingerprint(p: &Path, dir: &Path, cancel: &AtomicBool) -> Result<Option<Print
     }))
 }
 pub fn duplicates(root: &Path, near: bool, cancel: &AtomicBool) -> Result<Scan> {
-    use std::{
-        collections::{BTreeMap, HashMap},
-        os::windows::fs::MetadataExt,
-    };
+    use std::collections::{BTreeMap, HashMap};
+    // Reparse points and offline (cloud-only) files are not scanned on Windows;
+    // on Unix symbolic links are skipped instead.
+    fn special(entry: &fs::DirEntry, meta: &fs::Metadata) -> bool {
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            meta.file_attributes() & (0x400 | 0x1000) != 0
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = meta;
+            entry.file_type().map(|t| t.is_symlink()).unwrap_or(true)
+        }
+    }
     if !root.is_dir() {
         return Err("Folder".into());
     }
@@ -364,7 +375,7 @@ pub fn duplicates(root: &Path, near: bool, cancel: &AtomicBool) -> Result<Scan> 
                 report.skipped += 1;
                 continue;
             };
-            if meta.file_attributes() & (0x400 | 0x1000) != 0 {
+            if special(&entry, &meta) {
                 report.skipped += 1;
                 continue;
             }
