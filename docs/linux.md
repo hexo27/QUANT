@@ -5,7 +5,7 @@ engine, library and duplicate finder with the Windows application. It has its
 own native egui front-end in `src/linux_app.rs`; the original Windows
 application stays in `src/win.rs` and is compiled only on Windows.
 
-**80 of the 99 tools work on Linux today.** The other 19 stay listed in the
+**83 of the 99 tools work on Linux today.** The other 16 stay listed in the
 catalog with their description and are marked **Windows** so both builds show
 the same tools.
 
@@ -46,7 +46,8 @@ names automatically.
 | --- | --- | --- |
 | `ffmpeg`, `ffprobe` | video/audio conversion, thumbnails | distro package (e.g. `ffmpeg`) or copy into `tools/` |
 | `yt-dlp` | online media downloads | distro package or `tools/yt-dlp` |
-| `node` | JS runtime for yt-dlp, File link relay uploads and helper scripts | distro package or `tools/node` |
+| `node` | JS runtime for yt-dlp, File link relay uploads, Virtual Camera/Universal Clipboard and helper scripts | distro package or `tools/node` |
+| `photorec` | Restore (deleted file recovery) | distro package `testdisk` (provides `photorec`), or copy it into `tools/photorec`; raw device access is requested through `pkexec` |
 | `libonnxruntime.so` | Remove background, Voice Split | official [ONNX Runtime](https://github.com/microsoft/onnxruntime/releases) Linux x64 build (1.20.1 tested), copy to `tools/libonnxruntime.so` |
 | `u2netp.onnx` | Remove background | from the QUANT release archive or the [rembg](https://github.com/danielgatis/rembg/releases) `u2netp.onnx`, copy to `tools/u2netp.onnx` |
 
@@ -81,7 +82,7 @@ QUANT --run duplicate ~/Pictures
 Results are saved to the output folder (`~/QUANT` by default), sorted into the
 same `Videos`, `Images`, `Audio`, … subfolders as on Windows.
 
-## Available tools (80)
+## Available tools (83)
 
 | Kind | Count | Tools |
 | --- | --- | --- |
@@ -89,8 +90,8 @@ same `Videos`, `Images`, `Audio`, … subfolders as on Windows.
 | Online media | 16 | YouTube, TikTok, Twitch, Kick, Instagram, Streamable, Dailymotion and X (Twitter) → MP4 / MP3 |
 | Text and developer tools | 15 | Word count, Letter case, Clean lines, JSON formatter, Base64, URL encoding, Password maker, UUID generator, Color picker, Unix time, Data size, Percentages, Stopwatch, Countdown, Random picker |
 | Photos and colour | 7 | Color Finder, Photo palette, Image info, Color contrast, Color shades, Gradient maker, Create QR code |
-| Files | 3 | Duplicate (identical files and similar photos), Auto Sorter, Disk map |
-| Phone & sharing | 2 | Phone transfer, File link |
+| Files | 4 | Duplicate (identical files and similar photos), Auto Sorter, Disk map, Restore |
+| Phone & sharing | 4 | Phone transfer, File link, Virtual Camera, Universal Clipboard |
 | Audio recording | 1 | Record Voice |
 
 The library page lists results from the output folder and can open or move
@@ -105,6 +106,19 @@ them to the freedesktop trash.
   process already occupies the port, sharing cannot start.
 - **File link** uploads to the same Node relay as Windows (`ui/send.cjs`) and
   needs `node` on `PATH` or in `tools/`.
+- **Virtual Camera** and **Universal Clipboard** run the same local HTTPS
+  bridge as Windows (`ui/bridge.cjs`) through `node`, with QR pairing and a
+  desktop approval. Virtual Camera receives the phone camera as JPEG frames and
+  exposes a local OBS Browser Source URL; Universal Clipboard syncs clipboard
+  text both ways with the desktop clipboard. The bridge listens on a private
+  LAN address on an ephemeral HTTPS port (or port **47658** when "Reuse link"
+  is enabled), so allow that port in your firewall if one is active. A custom
+  TLS pair can be placed in `$XDG_CONFIG_HOME/QUANT/mobile-cert.pem` and
+  `mobile-key.pem`; otherwise a temporary certificate is generated per session.
+- **Restore** lists block devices from `/sys/class/block` and `/proc/mounts`,
+  refuses a destination on the same mounted filesystem as the source, and
+  launches `photorec` through `pkexec` (or directly when already root).
+  Results are written to `recup_dir.*` in the selected destination folder.
 - **Record Voice** captures through ALSA/`cpal` with the same DSP chain as
   Windows (gain, low-cut, RNNoise noise suppression, leveler, limiter, 5-second
   auto-tune) and writes 48 kHz WAV files. No external recorder or `ffmpeg`
@@ -118,16 +132,16 @@ them to the freedesktop trash.
   ancestors. The root chooser shows mounted filesystems with free-space bars
   from `statvfs`.
 
-## Windows-only tools (19)
+## Windows-only tools (16)
 
 | Area | Tools |
 | --- | --- |
 | Recording & screen | Recording, Clipping, Screenshot |
 | Display | Display colour |
 | Audio | App mixer, Microphone, AI Voice Changer |
-| Phone & sharing | Virtual Microphone, Virtual Camera, Remote Touchpad, Universal Clipboard, Virtual Display, Wi-Fi Speaker |
+| Phone & sharing | Virtual Microphone, Remote Touchpad, Virtual Display, Wi-Fi Speaker |
 | Screen reading | Live OCR, Live Translator |
-| Files & automation | Uninstaller, Restore, Limiter, Auto clicker |
+| Files & automation | Uninstaller, Limiter, Auto clicker |
 
 These depend on Windows APIs (Windows Graphics Capture, Media Foundation,
 WASAPI mixing, Windows OCR, registry, Win32 input injection, virtual drivers).
@@ -137,11 +151,12 @@ They are planned as separate Linux back-ends:
 - audio mixing and virtual devices: PipeWire or PulseAudio mixing and capture
 - OCR/translation: Tesseract (or a similar local engine) and the existing
   translation helper scripts
-- phone bridge: `ui/bridge.cjs` is mostly portable; the Rust side needs a
-  Linux friendly listener/TLS pairing flow for the virtual camera/microphone,
-  remote touchpad, clipboard, virtual display and Wi-Fi speaker
-- Windows system tools: uninstaller, restore points, limiter and auto clicker
-  need Linux equivalents (desktop entries/packages, XDG portals, uinput/evdev)
+- phone bridge: `ui/bridge.cjs` already powers Virtual Camera and Universal
+  Clipboard; the remaining phone tools need audio loopback (Virtual Microphone,
+  Wi-Fi Speaker), input injection (Remote Touchpad) and screen capture (Virtual
+  Display)
+- Windows system tools: uninstaller, limiter and auto clicker need Linux
+  equivalents (desktop entries/packages, XDG portals, uinput/evdev)
 - tray icon and global shortcuts via StatusNotifierItem / XDG portals
 
 ## Linux integration
@@ -162,9 +177,13 @@ They are planned as separate Linux back-ends:
 - Microphone capture uses ALSA via `cpal`; audio devices are listed from the
   ALSA/PipeWire/PulseAudio plugins and the selected device id is stored in
   preferences.
-- Phone transfer and File link open their own windows; Phone transfer listens
-  on fixed TCP port `27843` (open it in the firewall), File link invokes `node`
-  from `tools/` or `PATH`.
+- Phone transfer listens on fixed TCP port `27843` (open it in the firewall);
+  File link, Virtual Camera and Universal Clipboard invoke `node` from `tools/`
+  or `PATH`.
+- Virtual Camera/Universal Clipboard certificates: `$XDG_CONFIG_HOME/QUANT/mobile-cert.pem`
+  and `mobile-key.pem` (optional; temporary certificate generated otherwise).
+- Restore uses `photorec` from `testdisk` and `pkexec`; recovered files are
+  written to the chosen destination folder's `recup_dir.*`.
 
 ## Source layout changes
 
@@ -173,11 +192,11 @@ They are planned as separate Linux back-ends:
 | `src/main.rs` | Small cross-platform entry point, picks `win` or `linux_app` |
 | `src/win.rs` | Unchanged Windows application module tree (compiled with `cfg(windows)`) |
 | `src/linux_app.rs` | Linux egui front-end, CLI helpers and UI tests |
-| `src/linux/*.rs` | Linux-only tool modules (phone, share, narration, sorter, disk) included by `linux_app.rs` |
+| `src/linux/*.rs` | Linux-only tool modules (phone, share, connect, restore, narration, sorter, disk) included by `linux_app.rs` |
 | `src/lib.rs` and its modules | Shared engine (`engine.rs`, `extras.rs`, `mega.rs`, `pictures.rs`, `split.rs`, `workshop.rs`, `system.rs`) |
 | `src/system.rs` | Platform modules: Windows Registry/Shell APIs, Linux freedesktop implementations |
 | `build.rs` | C++/WinRT capture and Windows libraries are compiled only on Windows |
-| `Cargo.toml` | Windows-only dependencies moved to `target.'cfg(windows)'`; Linux windowing/portal features enabled; non-Windows `cpal`/`libc` for audio capture and filesystem stats |
+| `Cargo.toml` | Windows-only dependencies moved to `target.'cfg(windows)'`; Linux windowing/portal features enabled; non-Windows `cpal`/`libc` for audio capture and filesystem stats; shared `rcgen` for the mobile bridge |
 
 The Windows application keeps its original module tree, commands and behavior:
 `cargo check --all-targets`, `sestavit.ps1` and the existing Windows tests

@@ -267,6 +267,17 @@ pub fn dependencies() -> std::collections::BTreeMap<&'static str, Vec<&'static s
     ] {
         missing.insert(id, Vec::new());
     }
+    #[cfg(windows)]
+    missing.insert("restore", Vec::new());
+    #[cfg(not(windows))]
+    missing.insert(
+        "restore",
+        if on_path("photorec") {
+            Vec::new()
+        } else {
+            vec!["PhotoRec (testdisk)"]
+        },
+    );
     for item in [
         "translate",
         "filelink",
@@ -610,6 +621,9 @@ fn yt(job: &Job, dir: &Path) -> Result<Command> {
 }
 
 fn yt_command(job: &Job, dir: &Path, mode: download::Mode) -> Result<Command> {
+    #[cfg(windows)]
+    let mut cmd = Command::new(tools().join("yt-dlp.exe"));
+    #[cfg(not(windows))]
     let mut cmd = Command::new(tool("yt-dlp.exe"));
     cmd.current_dir(dir).args([
         "--ignore-config",

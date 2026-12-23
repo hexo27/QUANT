@@ -30,6 +30,7 @@ percent-encoding="2"
 rand="0.8"
 rustfft="6.4"
 sha2="0.10"
+rcgen="0.13"
 
 rfd = { version = "0.18", default-features = false, features = ["common-controls-v6","xdg-portal"] }
 serde = { version = "1", features = ["derive"] }
@@ -41,7 +42,6 @@ qrcode = { version = "0.14", default-features = false }
 tempfile = "3"
 
 [target.'cfg(windows)'.dependencies]
-rcgen="0.13"
 raw-window-handle="0.6"
 tray-icon = {version="0.27",default-features=false}
 global-hotkey="0.8"

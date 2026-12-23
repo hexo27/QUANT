@@ -479,7 +479,7 @@ fn serve(mut stream: TcpStream, s: &State) -> io::Result<()> {
     }
 }
 
-fn paint_code(ui: &Ui, r: egui::Rect, qr: &qrcode::QrCode) {
+pub(super) fn paint_code(ui: &Ui, r: egui::Rect, qr: &qrcode::QrCode) {
     let pixels = ui.ctx().pixels_per_point();
     let n = qr.width();
     let size = (r.width() * pixels / (n + 8) as f32).floor().max(1.) / pixels;
@@ -505,6 +505,35 @@ fn paint_code(ui: &Ui, r: egui::Rect, qr: &qrcode::QrCode) {
             }
         }
     }
+}
+
+pub(super) fn lan_devices(preferred: &str) -> (Vec<(String, String)>, String) {
+    let mut ip = preferred.to_owned();
+    let mut devices: Vec<(String, String)> = Vec::new();
+    for nic in if_addrs::get_if_addrs().unwrap_or_default() {
+        if let IpAddr::V4(addr) = nic.ip()
+            && addr.is_private()
+            && nic.is_oper_up()
+        {
+            let id = addr.to_string();
+            if !devices.iter().any(|(i, _)| i == &id) {
+                devices.push((id.clone(), format!("{id} · {}", nic.name)));
+            }
+        }
+    }
+    devices.sort_by_key(|(ip, name)| {
+        let name = name.to_ascii_lowercase();
+        (
+            ["virtual", "vpn", "vmware", "wsl", "hyper-v", "tailscale"]
+                .iter()
+                .any(|s| name.contains(s)),
+            !ip.starts_with("192.168."),
+        )
+    });
+    if !devices.iter().any(|(i, _)| i == &ip) {
+        ip = devices.first().map(|d| d.0.clone()).unwrap_or_default();
+    }
+    (devices, ip)
 }
 
 fn reset_timer_clicked(
@@ -553,37 +582,10 @@ impl Panel {
     }
 
     fn scan(&mut self, preferred: &str) {
-        self.ip = preferred.into();
+        let (devices, ip) = lan_devices(preferred);
+        self.devices = devices;
+        self.ip = ip;
         self.scanned = true;
-        self.devices.clear();
-        for nic in if_addrs::get_if_addrs().unwrap_or_default() {
-            if let IpAddr::V4(ip) = nic.ip()
-                && ip.is_private()
-                && nic.is_oper_up()
-            {
-                let id = ip.to_string();
-                if !self.devices.iter().any(|(i, _)| i == &id) {
-                    self.devices
-                        .push((id.clone(), format!("{id} · {}", nic.name)));
-                }
-            }
-        }
-        self.devices.sort_by_key(|(ip, name)| {
-            let name = name.to_ascii_lowercase();
-            (
-                ["virtual", "vpn", "vmware", "wsl", "hyper-v", "tailscale"]
-                    .iter()
-                    .any(|s| name.contains(s)),
-                !ip.starts_with("192.168."),
-            )
-        });
-        if !self.devices.iter().any(|(ip, _)| ip == &self.ip) {
-            self.ip = self
-                .devices
-                .first()
-                .map(|d| d.0.clone())
-                .unwrap_or_default();
-        }
     }
 
     fn sync_files(&self) {

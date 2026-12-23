@@ -27,12 +27,16 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "linux/connect.rs"]
+mod connect;
 #[path = "linux/disk.rs"]
 mod disk;
 #[path = "linux/narration.rs"]
 mod narration;
 #[path = "linux/phone.rs"]
 mod phone;
+#[path = "linux/restore.rs"]
+mod restore;
 #[path = "linux/share.rs"]
 mod share;
 #[path = "linux/sorter.rs"]
@@ -84,6 +88,7 @@ struct Prefs {
     /// Selected online platform, matching the Windows `group` preference.
     group: usize,
     phone_ip: String,
+    mobile: connect::Settings,
     narration: narration::Settings,
     sorter: sorter::Config,
 }
@@ -97,6 +102,7 @@ impl Default for Prefs {
             favs: HashSet::new(),
             group: 0,
             phone_ip: String::new(),
+            mobile: connect::Settings::default(),
             narration: narration::Settings::default(),
             sorter: sorter::Config::default(),
         }
@@ -166,7 +172,7 @@ fn catalog(en: bool) -> Vec<Tool> {
 fn supported(t: &Tool) -> bool {
     match t.kind.as_str() {
         "file" | "url" | "quick" | "studio" | "finder" | "text" | "duplicate" | "phone"
-        | "share" | "sorter" | "disk" | "narration" => true,
+        | "share" | "sorter" | "disk" | "narration" | "wificam" | "clipboard" | "restore" => true,
         _ => false,
     }
 }
@@ -186,7 +192,7 @@ fn unsupported_reason(kind: &str, en: bool) -> String {
         "mixer" | "microphone" | "voice" => {
             tr(en, "vyžaduje WASAPI a Windows audio", "needs WASAPI audio")
         }
-        "wifimic" | "wificam" | "touchpad" | "clipboard" | "second" | "speaker" => tr(
+        "wifimic" | "touchpad" | "second" | "speaker" => tr(
             en,
             "mobilní přenos a virtuální zařízení zatím nejsou portované",
             "phone bridge and virtual devices are not ported yet",
@@ -201,7 +207,7 @@ fn unsupported_reason(kind: &str, en: bool) -> String {
             "vyžaduje Windows vstupní API",
             "needs Windows input APIs",
         ),
-        "uninstall" | "restore" | "limiter" => tr(
+        "uninstall" | "limiter" => tr(
             en,
             "vyžaduje Windows API pro soubory a registry",
             "needs Windows file and registry APIs",
@@ -766,6 +772,8 @@ struct LinuxApp {
     dup: DupState,
     folder_edit: String,
     phone: phone::Panel,
+    connect: connect::Panel,
+    restore: restore::Panel,
     share: share::Panel,
     narration: narration::Panel,
     sorter: sorter::Panel,
@@ -808,6 +816,8 @@ impl LinuxApp {
             dup: DupState::default(),
             folder_edit: String::new(),
             phone: phone::Panel::default(),
+            connect: connect::Panel::default(),
+            restore: restore::Panel::default(),
             share: share::Panel::default(),
             narration: narration::Panel::default(),
             sorter: sorter::Panel::default(),
@@ -1152,7 +1162,7 @@ impl LinuxApp {
                         LINE
                     };
                     let p = ui.painter();
-                    p.rect(rect, 7, bg, Stroke::new(1.0, border), StrokeKind::Inside);
+                    p.rect(rect, 7, bg, Stroke::new(1.0_f32, border), StrokeKind::Inside);
                     let key_icon = format!("{key}video");
                     if let Some(tex) = icons.get(&key_icon) {
                         p.image(
@@ -1340,6 +1350,10 @@ impl LinuxApp {
                     .ui(ui, en, &folder, &mut self.p.phone_ip, &mut self.notice);
             }
             "share" => self.share.ui(ui, en, &mut self.notice),
+            "wificam" | "clipboard" => {
+                self.connect.ui(ui, en, &t.kind, &mut self.p.mobile);
+            }
+            "restore" => self.restore.ui(ui, en, &self.p.folder),
             "narration" => {
                 // Never open a real microphone in headless UI tests.
                 self.narration
@@ -3012,12 +3026,16 @@ impl LinuxApp {
     fn paint(&mut self, ctx: &Context) {
         self.poll_messages();
         self.share.poll(ctx);
+        self.connect.poll(ctx, self.p.en);
+        self.restore.poll(ctx, self.p.en);
         self.phone.expire(self.p.en);
         self.sorter.poll(ctx);
         self.disk.poll(self.p.en);
         if self.busy
             || self.dup.busy
             || self.share.active()
+            || self.connect.active()
+            || self.restore.active()
             || self.sorter.working()
             || self.disk.scanning()
             || self.disk.recycling()
@@ -3046,6 +3064,7 @@ impl LinuxApp {
                 Page::Settings => self.settings_ui(ui),
             });
         self.phone.idle();
+        self.connect.idle();
         self.narration.idle();
     }
 
@@ -3463,6 +3482,9 @@ mod tests {
             "sorter",
             "disk",
             "narration",
+            "wificam",
+            "clipboard",
+            "restore",
         ] {
             let i = app.items.iter().position(|t| t.id == id).unwrap();
             app.select_tool(i);
@@ -3536,18 +3558,27 @@ mod tests {
     #[test]
     fn ported_linux_tools_are_available() {
         let en = catalog(true);
-        for id in ["phone", "filelink", "sorter", "disk", "narration"] {
+        for id in [
+            "phone",
+            "filelink",
+            "sorter",
+            "disk",
+            "narration",
+            "wificam",
+            "clipboard",
+            "restore",
+        ] {
             let tool = en.iter().find(|t| t.id == id).unwrap();
             assert!(supported(tool), "{id} must be supported on Linux");
         }
         let available = en.iter().filter(|t| supported(t)).count();
-        assert_eq!(available, 80);
+        assert_eq!(available, 83);
         let missing: Vec<&str> = en
             .iter()
             .filter(|t| !supported(t))
             .map(|t| t.id.as_str())
             .collect();
-        assert_eq!(missing.len(), 19);
+        assert_eq!(missing.len(), 16);
         for id in [
             "capture",
             "clipping",
