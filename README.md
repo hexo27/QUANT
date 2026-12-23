@@ -1,5 +1,5 @@
 <h1 align="center">QUANT</h1>
-<p align="center">Record game clips, translate chat and connect your phone.<br><b>99 tools in one Windows app.</b></p>
+<p align="center">Record game clips, translate chat and connect your phone.<br><b>99 tools in one app for Windows and Linux.</b></p>
 
 <p align="center">
   <a href="https://github.com/noqter/QUANT/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/noqter/QUANT?style=flat-square&amp;label=Release&amp;labelColor=19191d&amp;color=60e5a0"></a>
