@@ -996,8 +996,8 @@ impl LinuxApp {
                 ui.horizontal_wrapped(|ui| {
                     for (cat, cs, es) in [
                         (Category::All, "Vše", "All"),
-                        (Category::Media, "Média", "Media"),
                         (Category::Online, "Online", "Online"),
+                        (Category::Media, "Média", "Media"),
                         (Category::Images, "Obrázky", "Images"),
                         (Category::Other, "Další", "Other"),
                         (Category::Favorites, "Oblíbené", "Favorites"),
@@ -1015,18 +1015,38 @@ impl LinuxApp {
                     .id_salt("tool-list")
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        let mut last_cat = String::new();
                         let len = self.items.len();
-                        for i in 0..len {
-                            let t = self.items[i].clone();
-                            if !self.category_matches(&t) || !matches_query(&t, &self.search) {
+                        let mut order = Vec::with_capacity(len);
+                        if self.category == Category::All {
+                            // The catalog interleaves categories, so group them
+                            // explicitly instead of emitting a header every time
+                            // the category changes in catalog order.
+                            for cat in ["online", "media", "images", "other"] {
+                                for i in 0..len {
+                                    if self.items[i].category == cat {
+                                        order.push(i);
+                                    }
+                                }
+                            }
+                        } else {
+                            for i in 0..len {
+                                if self.category_matches(&self.items[i]) {
+                                    order.push(i);
+                                }
+                            }
+                        }
+                        let mut last_cat = String::new();
+                        for i in order {
+                            let t = &self.items[i];
+                            if !matches_query(t, &self.search) {
                                 continue;
                             }
-                            if self.category == Category::All && t.category != last_cat {
-                                last_cat = t.category.clone();
+                            let cat = t.category.clone();
+                            if self.category == Category::All && cat != last_cat {
+                                last_cat = cat;
                                 let title = match last_cat.as_str() {
-                                    "media" => tr(en, "Média", "Media"),
                                     "online" => tr(en, "Online", "Online"),
+                                    "media" => tr(en, "Média", "Media"),
                                     "images" => tr(en, "Obrázky", "Images"),
                                     _ => tr(en, "Další", "Other"),
                                 };
@@ -3345,6 +3365,27 @@ mod tests {
         app.page = Page::Settings;
         let out = run(&mut app);
         assert!(!out.shapes.is_empty(), "settings must draw");
+    }
+
+    #[test]
+    fn sidebar_groups_categories_once() {
+        let ctx = Context::default();
+        let mut app = LinuxApp::create(&ctx);
+        app.p.en = true;
+        app.last = app.p.clone();
+        app.reload_catalog();
+        let out = ctx.run(Default::default(), |ctx| app.paint(ctx));
+        let headings = |text: &str| {
+            out.shapes
+                .iter()
+                .filter(
+                    |s| matches!(&s.shape, egui::epaint::Shape::Text(t) if t.galley.text() == text),
+                )
+                .count()
+        };
+        // One filter button plus one section heading; online entries are
+        // scattered in the catalog but must not create extra sections.
+        assert_eq!(headings("Online"), 2);
     }
 
     #[test]
